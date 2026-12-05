@@ -14,7 +14,7 @@
 
 ## 😍 Key Features
 - **ZMTP 3.0** wire protocol, full greeting, framing, and command handling
-- **Socket patterns**: PAIR, PUB/SUB, REQ/REP, PUSH/PULL, CLIENT/SERVER, File Transfer
+- **Socket patterns**: PAIR, PUB/SUB, REQ/REP, PUSH/PULL, CLIENT/SERVER, RADIO/DISH, File Transfer
 - **Security mechanisms**:
   - NULL: no authentication (plaintext)
   - PLAIN: username/password authentication with ZAP callback
@@ -32,7 +32,7 @@
 - [x] File transfer over ZMTP
 - [x] PLAIN security mechanism + ZAP auth callbacks
 - [x] CURVE security mechanism (X25519 + AEAD)
-- [ ] RADIO/DISH (dgram) socket pattern
+- [x] RADIO/DISH (dgram) socket pattern over UDP
 - [x] CLIENT/SERVER (stream) socket pattern
 - [x] CURVE vouch (Ed25519 signature in HELLO for key continuity)
 - [x] TLS transport (TCP, POSIX) + kTLS/ALPN options
@@ -57,6 +57,7 @@ Build with clue (`clue build examples/pair.nim -o:/tmp/ex-pair`) or plain Nim
 | `examples/reqrep.nim` | REQ/REP strict request-reply |
 | `examples/pushpull.nim` | PUSH/PULL pipeline |
 | `examples/clientserver.nim` | CLIENT/SERVER with routing handles |
+| `examples/radiodish.nim` | RADIO/DISH datagram broadcast over UDP |
 | `examples/curve.nim` | CURVE encrypted PAIR (X25519 + AEAD) |
 | `examples/curve_vouch.nim` | CURVE + Ed25519 vouch (key continuity) |
 | `examples/tls.nim` | PAIR over TLS + ALPN/kTLS options (POSIX, needs `openssl` CLI) |
@@ -126,22 +127,26 @@ cli.setCurveVouch(vouchPub, vouchSec)
 Same scenarios, same payloads, same machine, back-to-back (`bench/bench_vs_zmq.nim`,
 `DYLD_LIBRARY_PATH=/opt/local/lib nim c -d:release -r bench/bench_vs_zmq.nim`).
 whiz peers share one event loop; ØMQ uses its blocking API with a helper
-thread per bench. Loopback TCP.
+thread per bench. Loopback TCP. Flood benches buffer the whole burst:
+whiz relies on powpow's 32MB write cap, ØMQ runs with raised SND/RCVHWM
+(its default 1000-message HWM would otherwise drop the PUB burst).
 
 | impl | benchmark | n | size | total(μs) | throughput/s | min(μs) | p50(μs) | p75(μs) | p90(μs) | p99(μs) | avg(μs) | σ(μs) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| whiz | pair_latency | 5000 | 1 | 137751 | 36297 | 23.4 | 26.5 | 27.2 | 30.0 | 44.7 | 27.5 | 295.8 |
-| whiz | pair_throughput | 10000 | 512 | 10225 | 977915 | 0.0 | 0.0 | 0.1 | 1.2 | 1.8 | 0.3 | 413.7 |
-| whiz | reqrep | 5000 | 128 | 144299 | 34650 | 25.2 | 27.5 | 28.1 | 31.6 | 48.7 | 28.8 | 333.8 |
-| whiz | pushpull_1worker | 10000 | 128 | 1960 | 5101140 | 0.0 | 0.0 | 0.0 | 0.0 | 1.5 | 0.1 | 201.6 |
-| zmq | pair_latency | 5000 | 1 | 499648 | 10007 | 90.5 | 95.3 | 106.1 | 112.1 | 134.2 | 99.8 | 1311.6 |
-| zmq | pair_throughput | 10000 | 512 | 6732 | 1485397 | 0.2 | 0.2 | 0.2 | 0.3 | 25.2 | 0.6 | 346.3 |
-| zmq | reqrep | 5000 | 128 | 521682 | 9584 | 93.4 | 99.2 | 109.4 | 118.3 | 140.9 | 104.2 | 1368.1 |
-| zmq | pushpull_1worker | 10000 | 128 | 3985 | 2509207 | 0.2 | 0.2 | 0.2 | 0.3 | 6.8 | 0.4 | 168.9 |
+| whiz | pair_latency | 5000 | 1 | 137515 | 36359 | 23.3 | 26.5 | 27.5 | 30.4 | 43.4 | 27.4 | 273.5 |
+| whiz | pair_throughput | 10000 | 512 | 10505 | 951859 | 0.0 | 0.0 | 0.1 | 1.2 | 2.0 | 0.3 | 446.3 |
+| whiz | reqrep | 5000 | 128 | 138176 | 36185 | 23.6 | 26.9 | 27.3 | 28.8 | 49.2 | 27.6 | 318.6 |
+| whiz | pushpull_1worker | 10000 | 128 | 2062 | 4849114 | 0.0 | 0.0 | 0.0 | 0.0 | 1.6 | 0.1 | 204.6 |
+| whiz | pubsub_1sub | 10000 | 512 | 11582 | 863383 | 0.0 | 0.0 | 0.0 | 1.3 | 3.7 | 0.3 | 410.7 |
+| zmq | pair_latency | 5000 | 1 | 505723 | 9886 | 89.2 | 92.3 | 105.2 | 118.5 | 175.6 | 101.0 | 1628.9 |
+| zmq | pair_throughput | 10000 | 512 | 6492 | 1540333 | 0.2 | 0.2 | 0.2 | 0.3 | 23.2 | 0.6 | 353.2 |
+| zmq | reqrep | 5000 | 128 | 522124 | 9576 | 92.0 | 97.5 | 109.8 | 118.9 | 164.4 | 104.3 | 1502.8 |
+| zmq | pushpull_1worker | 10000 | 128 | 4049 | 2469566 | 0.2 | 0.2 | 0.2 | 0.3 | 6.6 | 0.4 | 163.5 |
+| zmq | pubsub_1sub | 10000 | 512 | 7356 | 1359417 | 0.2 | 0.2 | 0.3 | 0.4 | 26.1 | 0.7 | 389.6 |
 
 **Takeaways:**
-- **Round-trips favor whiz ~3.6×** (pair_latency 36k vs 10k/s; reqrep 35k vs 9.6k/s): single event loop, no context-switch or helper-thread hops.
-- **Floods are now split**: 128B PUSH/PULL favors whiz ~2× (5.10M vs 2.51M/s); 512B pair floods still favor ØMQ ~1.5× (1.49M vs 978k/s, down from 2.6× before batching, zero-copy receive, and uninitialized buffer growth).
+- **Round-trips favor whiz ~3.7×** (pair_latency 36k vs 9.9k/s; reqrep 36k vs 9.6k/s): single event loop, no context-switch or helper-thread hops.
+- **Floods are now split**: 128B PUSH/PULL favors whiz ~2× (4.85M vs 2.47M/s); 512B pair floods still favor ØMQ ~1.6× (1.54M vs 952k/s, down from 2.6× before batching, zero-copy receive, and uninitialized buffer growth); 512B PUB/SUB to one subscriber favors ØMQ ~1.6× (1.36M vs 863k/s).
 - Different APIs (event-loop vs blocking+threads), so treat this as a directional comparison, not a certified benchmark.
 
 ### Performance notes

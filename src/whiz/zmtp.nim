@@ -119,6 +119,24 @@ proc parseGreeting(buf: ptr UncheckedArray[byte]): tuple[ok: bool; mechanism: st
 
 # ── Frame I/O ────────────────────────────────────────────────────────────────
 
+proc encodeFrame*(flags: byte; body: openArray[byte]): seq[byte] =
+  ## Encodes one ZMTP data frame (short or long form) into a fresh buffer.
+  ## Used by datagram transports that assemble frames without a connection.
+  if body.len <= 255:
+    result = newSeq[byte](2 + body.len)
+    result[0] = flags
+    result[1] = byte(body.len)
+    if body.len > 0:
+      copyMem(addr result[2], unsafeAddr body[0], body.len)
+  else:
+    result = newSeq[byte](10 + body.len)
+    result[0] = flags or ZmtpLong
+    let blen = uint64(body.len)
+    for i in 0 ..< 8:
+      result[1 + i] = byte((blen shr ((7 - i) * 8)) and 0xFF)
+    if body.len > 0:
+      copyMem(addr result[10], unsafeAddr body[0], body.len)
+
 proc sendFrame*(zc: ZmtpConnection; flags: byte; body: openArray[byte]): int =
   ## Send a ZMTP frame. When mechEncrypt is nil the body is referenced
   ## directly (zero-copy through the framing layer). When encryption is
@@ -391,7 +409,7 @@ proc handleCommand(zc: ZmtpConnection; buf: ptr byte; size: int) =
     zc.state = ZmtpClosed
   else: discard
 
-proc readFrame(zc: ZmtpConnection; buf: ptr byte; rlen: int): tuple[ok: bool; flags: byte; body: ptr byte; bodyLen: int; consumed: int] =
+proc readFrame*(buf: ptr byte; rlen: int): tuple[ok: bool; flags: byte; body: ptr byte; bodyLen: int; consumed: int] =
   if rlen < 2: return (false, 0, nil, 0, 0)
   let b = cast[ptr UncheckedArray[byte]](buf)
   let flags = b[0]
@@ -455,7 +473,7 @@ proc feed*(zc: ZmtpConnection; data: openArray[byte]) =
         if need <= 0:
           # Staging already holds a full frame; deliver it without new data.
           let (ok2, flags2, body2, bodyLen2, consumed2) =
-            readFrame(zc, addr zc.recvBuf[0], zc.recvLen)
+            readFrame(addr zc.recvBuf[0], zc.recvLen)
           if not ok2: return
           establishedFrame(zc, flags2, body2, bodyLen2, consumed2,
                            zc.consume(consumed2))
@@ -473,7 +491,7 @@ proc feed*(zc: ZmtpConnection; data: openArray[byte]) =
         zc.recvLen = total
         off += need
         let (ok3, flags3, body3, bodyLen3, consumed3) =
-          readFrame(zc, addr zc.recvBuf[0], zc.recvLen)
+          readFrame(addr zc.recvBuf[0], zc.recvLen)
         if not ok3: return
         establishedFrame(zc, flags3, body3, bodyLen3, consumed3,
                          zc.consume(consumed3))
@@ -483,7 +501,7 @@ proc feed*(zc: ZmtpConnection; data: openArray[byte]) =
     var foff = off
     while foff < data.len and zc.state == ZmtpEstablished:
       let (ok, flags, body, bodyLen, consumed) =
-        readFrame(zc, cast[ptr byte](unsafeAddr data[foff]), data.len - foff)
+        readFrame(cast[ptr byte](unsafeAddr data[foff]), data.len - foff)
       if not ok: break
       establishedFrame(zc, flags, body, bodyLen, consumed, foff += consumed)
     if zc.state != ZmtpEstablished:
@@ -548,7 +566,7 @@ proc feed*(zc: ZmtpConnection; data: openArray[byte]) =
             done = true
 
     of ZmtpHandshake:
-      let (ok, flags, body, bodyLen, consumed) = readFrame(zc, buf, zc.recvLen)
+      let (ok, flags, body, bodyLen, consumed) = readFrame(buf, zc.recvLen)
       if not ok:
         done = true
       elif (flags and ZmtpCommand) != 0:
@@ -560,7 +578,7 @@ proc feed*(zc: ZmtpConnection; data: openArray[byte]) =
         done = true
 
     of ZmtpReady:
-      let (ok, flags, body, bodyLen, consumed) = readFrame(zc, buf, zc.recvLen)
+      let (ok, flags, body, bodyLen, consumed) = readFrame(buf, zc.recvLen)
       if not ok:
         done = true
       elif (flags and ZmtpCommand) == 0:
@@ -575,7 +593,7 @@ proc feed*(zc: ZmtpConnection; data: openArray[byte]) =
         zc.consume(consumed)
 
     of ZmtpEstablished:
-      let (ok, flags, body, bodyLen, consumed) = readFrame(zc, buf, zc.recvLen)
+      let (ok, flags, body, bodyLen, consumed) = readFrame(buf, zc.recvLen)
       if not ok:
         done = true
       else:

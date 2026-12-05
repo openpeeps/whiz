@@ -383,3 +383,37 @@ suite "conformance_socket_types":
     cli.close()
     srv.close()
     loop.close()
+
+suite "conformance_framing_codec":
+
+  test "encode_decode_round_trip":
+    for size in [0, 1, 255, 256, 70000]:
+      var payload = newString(size)
+      for i in 0 ..< size: payload[i] = char(byte(i and 0xFF))
+      let f = encodeFrame(ZmtpMore, payload.toOpenArrayByte(0, payload.high))
+      if size <= 255:
+        check f.len == 2 + size
+        check f[0] == ZmtpMore
+        check f[1] == byte(size)
+      else:
+        check f.len == 10 + size
+        check (f[0] and ZmtpLong) != 0
+        check (f[0] and ZmtpMore) != 0
+      let (ok, flags, body, bodyLen, consumed) =
+        readFrame(cast[ptr byte](unsafeAddr f[0]), f.len)
+      check ok
+      check (flags and ZmtpMore) != 0
+      check bodyLen == size
+      check consumed == f.len
+      if size > 0:
+        check equalMem(body, unsafeAddr payload[0], size)
+
+  test "readframe_rejects_truncated":
+    let f = encodeFrame(0, "hello".toOpenArrayByte(0, 4))
+    for cut in [0, 1, 2, 3, 6]:
+      let (ok, _, _, _, _) =
+        readFrame(cast[ptr byte](unsafeAddr f[0]), cut)
+      check not ok
+    let (ok, _, _, bodyLen, consumed) =
+      readFrame(cast[ptr byte](unsafeAddr f[0]), f.len)
+    check ok and bodyLen == 5 and consumed == f.len

@@ -5,6 +5,10 @@
 ##   pair_throughput N=10000 x 512B   (one-way flood, inter-arrival stats)
 ##   reqrep          N=5000 x 128B    (round-trip)
 ##   pushpull_1worker N=10000 x 128B  (one-way flood)
+##   pubsub_1sub     N=10000 x 512B   (one-way flood, inter-arrival stats)
+##
+## CLIENT/SERVER has no stable ØMQ counterpart (draft API only), so it is
+## not compared here; see bench_zmtp.nim for whiz-only coverage.
 ##
 ## Needs libzmq at runtime plus the pkg/zmq Nim package (not a whiz
 ## dependency; install it separately to build this bench). MacPorts default shown:
@@ -14,6 +18,7 @@
 import whiz/pair
 import whiz/reqrep
 import whiz/pushpull
+import whiz/pubsub
 import zmq
 import std/[monotimes, strformat, math, algorithm, strutils, os]
 
@@ -207,6 +212,43 @@ proc whizPushpull(port: int) =
     allRows.add BenchRow(impl: "whiz", label: "pushpull_1worker", n: N, size: Size, totalNs: elapsed, perMsgNs: deltas)
   push.close(); pull.close(); loop.close()
 
+proc whizPubsub(port: int) =
+  const N = 10000
+  const Size = 512
+  var payload = newString(Size)
+  for i in 0 ..< Size: payload[i] = byte((i and 0x7F) + 32).char
+  var received = 0
+  var finished = false
+  var elapsed = 0i64
+  var t0 = 0i64
+  var recvTs: seq[int64]
+  let loop = newLoop()
+  let pub = newPubSocket(loop, "127.0.0.1", port)
+  let sub = newSubSocket(loop)
+  sub.subscribe("")
+  sub.onMessage = proc(topic: openArray[byte]; data: openArray[byte]) =
+    recvTs.add(monoNs())
+    inc received
+    if received >= N:
+      elapsed = monoNs() - t0
+      finished = true
+      loop.stop()
+  discard loop.addTimer(50) do (id: int):
+    sub.connect("127.0.0.1", port)
+  discard loop.addTimer(500) do (id: int):
+    t0 = monoNs()
+    for i in 0 ..< N:
+      discard pub.publish(payload)
+  discard loop.addTimer(WatchdogMs) do (id: int):
+    if not finished: echo "TIMEOUT whiz pubsub (", received, ")"
+    loop.stop()
+  loop.run()
+  if finished:
+    var deltas: seq[int64]
+    for i in 1 ..< recvTs.len: deltas.add(recvTs[i] - recvTs[i-1])
+    allRows.add BenchRow(impl: "whiz", label: "pubsub_1sub", n: N, size: Size, totalNs: elapsed, perMsgNs: deltas)
+  sub.close(); pub.close(); loop.close()
+
 # ── ØMQ side (blocking API; peer runs on a helper thread) ────────────────────
 #
 # Threads can't touch GC'd globals, so each server thread ships its
@@ -362,12 +404,57 @@ proc zmqPushpull(port: int) =
   else:
     echo "TIMEOUT zmq pushpull (", res.got, "/", N, ")"
 
+proc zSubServer(port: int) {.thread.} =
+  var stamps: seq[int64] = @[]
+  var got = 0
+  let s = zmq.listen("tcp://127.0.0.1:" & $port, SUB)
+  zmq.setsockopt(s, SUBSCRIBE, "")
+  zmq.setsockopt(s, RCVHWM, 20000.cint) # hold the whole burst, like whiz does
+  for i in 0 ..< zN:
+    let m = zmq.waitForReceive(s, 30_000)
+    if not m.msgAvailable: break
+    stamps.add(monoNs())
+    inc got
+  let doneTs = monoNs()
+  zmq.close(s)
+  zChan.send((stamps, got, doneTs))
+
+proc zmqPubsub(port: int) =
+  const N = 10000
+  const Size = 512
+  var payload = newString(Size)
+  for i in 0 ..< Size: payload[i] = byte((i and 0x7F) + 32).char
+  zN = N
+  zChan.open()
+  var thr: Thread[int]
+  createThread(thr, zSubServer, port)
+  sleep(300)
+  let c = zmq.connect("tcp://127.0.0.1:" & $port, PUB)
+  zmq.setsockopt(c, SNDHWM, 20000.cint) # hold the whole burst, like whiz does
+  sleep(500) # let SUBSCRIBE propagate; PUB drops pre-subscription messages
+  let t0 = monoNs()
+  for i in 0 ..< N:
+    zmq.send(c, payload)
+  joinThread(thr)
+  let res = zChan.recv()
+  zChan.close()
+  let elapsed = res.doneTs - t0
+  zmq.close(c)
+  if res.got == N:
+    var deltas: seq[int64]
+    for i in 1 ..< res.stamps.len: deltas.add(res.stamps[i] - res.stamps[i-1])
+    allRows.add BenchRow(impl: "zmq", label: "pubsub_1sub", n: N, size: Size, totalNs: elapsed, perMsgNs: deltas)
+  else:
+    echo "TIMEOUT zmq pubsub (", res.got, "/", N, ")"
+
 whizPairLatency(27600)
 whizPairThroughput(27601)
 whizReqrep(27602)
 whizPushpull(27603)
+whizPubsub(27604)
 zmqPairLatency(27700)
 zmqPairThroughput(27701)
 zmqReqrep(27702)
 zmqPushpull(27703)
+zmqPubsub(27704)
 echo renderTable()
