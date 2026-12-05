@@ -198,7 +198,21 @@ proc newClientSocket*(): ClientSocket =
 
 proc getLoop*(s: ClientSocket): Loop {.inline.} = s.loop
 proc run*(s: ClientSocket) {.inline.} = s.loop.run()
+proc runOnce*(s: ClientSocket) {.inline.} = s.loop.runOnce()
 proc stop*(s: ClientSocket) {.inline.} = s.loop.stop()
+proc stopped*(s: ClientSocket): bool {.inline.} = s.loop.stopped()
+proc addTimer*(s: ClientSocket; delayMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addTimer(delayMs, cb)
+proc addInterval*(s: ClientSocket; intervalMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addInterval(intervalMs, cb)
+proc cancelTimer*(s: ClientSocket; id: TimerId) {.inline.} =
+  s.loop.cancelTimer(id)
+proc pauseTimer*(s: ClientSocket; id: TimerId) {.inline.} =
+  s.loop.pauseTimer(id)
+proc resumeTimer*(s: ClientSocket; id: TimerId) {.inline.} =
+  s.loop.resumeTimer(id)
+proc deferCall*(s: ClientSocket; cb: Callback) {.inline.} =
+  s.loop.deferCall(cb)
 
 proc send*(cli: ClientSocket; data: string): bool {.discardable.} =
   ## Sends one single-frame message to the SERVER. Returns false when the
@@ -326,7 +340,21 @@ proc newServerSocket*(): ServerSocket =
 
 proc getLoop*(s: ServerSocket): Loop {.inline.} = s.loop
 proc run*(s: ServerSocket) {.inline.} = s.loop.run()
+proc runOnce*(s: ServerSocket) {.inline.} = s.loop.runOnce()
 proc stop*(s: ServerSocket) {.inline.} = s.loop.stop()
+proc stopped*(s: ServerSocket): bool {.inline.} = s.loop.stopped()
+proc addTimer*(s: ServerSocket; delayMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addTimer(delayMs, cb)
+proc addInterval*(s: ServerSocket; intervalMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addInterval(intervalMs, cb)
+proc cancelTimer*(s: ServerSocket; id: TimerId) {.inline.} =
+  s.loop.cancelTimer(id)
+proc pauseTimer*(s: ServerSocket; id: TimerId) {.inline.} =
+  s.loop.pauseTimer(id)
+proc resumeTimer*(s: ServerSocket; id: TimerId) {.inline.} =
+  s.loop.resumeTimer(id)
+proc deferCall*(s: ServerSocket; cb: Callback) {.inline.} =
+  s.loop.deferCall(cb)
 
 proc peerCount*(srv: ServerSocket): int =
   srv.clients.len

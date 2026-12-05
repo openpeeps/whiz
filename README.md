@@ -62,42 +62,40 @@ Build with clue (`clue build examples/pair.nim -o:/tmp/ex-pair`) or plain Nim
 | `examples/ws_pair.nim` | PAIR over WebSocket + deflate/ping options |
 | `examples/filetx.nim` | File transfer over a PAIR connection |
 
-PAIR:
+PAIR (server owns the loop, client borrows it, timers run off the socket):
 
 ```nim
 import whiz/pair
-let loop = newLoop()
-let srv = newPairSocket(loop)
+let srv = newPairSocket()
 srv.`bind`("127.0.0.1", 5550)
-let cli = newPairSocket(loop)
+let cli = newPairSocket(srv.getLoop())
 srv.onMessage = proc(data: openArray[byte]) =
   discard srv.send("hello from server")
 cli.onMessage = proc(data: openArray[byte]) =
-  loop.stop()
-discard loop.addTimer(50) do (id: int):
+  srv.stop()
+discard srv.addTimer(50) do (id: int):
   cli.connect("127.0.0.1", 5550)
-discard loop.addTimer(250) do (id: int):
+discard srv.addTimer(250) do (id: int):
   discard cli.send("hello from client")
-loop.run()
+srv.run()
 ```
 
 REQ/REP:
 
 ```nim
 import whiz/reqrep
-let loop = newLoop()
-let rep = newRepSocket(loop)
+let rep = newRepSocket()
 rep.`bind`("127.0.0.1", 5552)
-let req = newReqSocket(loop)
+let req = newReqSocket(rep.getLoop())
 rep.onRequest = proc(data: openArray[byte]) =
   discard rep.send("reply")
 req.onReply = proc(data: openArray[byte]) =
-  loop.stop()
-discard loop.addTimer(50) do (id: int):
+  rep.stop()
+discard rep.addTimer(50) do (id: int):
   req.connect("127.0.0.1", 5552)
-discard loop.addTimer(250) do (id: int):
+discard rep.addTimer(250) do (id: int):
   discard req.send("hello")
-loop.run()
+rep.run()
 ```
 
 CURVE + vouch:
@@ -107,12 +105,11 @@ import whiz/pair, whiz/curve
 let (srvSec, srvPub) = generateCurveKeypair()
 let (cliSec, cliPub) = generateCurveKeypair()
 let (vouchSec, vouchPub) = generateVouchKeypair()
-let loop = newLoop()
-let srv = newPairSocket(loop)
+let srv = newPairSocket()
 srv.setCurveKeypair(srvPub, srvSec)
 srv.setCurveExpectedVouch(vouchPub) # reject HELLOs without this vouch
 srv.`bind`("127.0.0.1", 5556)
-let cli = newPairSocket(loop)
+let cli = newPairSocket(srv.getLoop())
 cli.setCurveClient(cliPub, cliSec, srvPub)
 cli.setCurveVouch(vouchPub, vouchSec)
 ```

@@ -130,7 +130,21 @@ proc newReqSocket*(): ReqSocket =
 
 proc getLoop*(s: ReqSocket): Loop {.inline.} = s.loop
 proc run*(s: ReqSocket) {.inline.} = s.loop.run()
+proc runOnce*(s: ReqSocket) {.inline.} = s.loop.runOnce()
 proc stop*(s: ReqSocket) {.inline.} = s.loop.stop()
+proc stopped*(s: ReqSocket): bool {.inline.} = s.loop.stopped()
+proc addTimer*(s: ReqSocket; delayMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addTimer(delayMs, cb)
+proc addInterval*(s: ReqSocket; intervalMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addInterval(intervalMs, cb)
+proc cancelTimer*(s: ReqSocket; id: TimerId) {.inline.} =
+  s.loop.cancelTimer(id)
+proc pauseTimer*(s: ReqSocket; id: TimerId) {.inline.} =
+  s.loop.pauseTimer(id)
+proc resumeTimer*(s: ReqSocket; id: TimerId) {.inline.} =
+  s.loop.resumeTimer(id)
+proc deferCall*(s: ReqSocket; cb: Callback) {.inline.} =
+  s.loop.deferCall(cb)
 
 proc send*(req: ReqSocket; data: string): bool {.discardable.} =
   ## Returns false when no request was sent (no connection, not established,
@@ -222,7 +236,21 @@ proc newRepSocket*(): RepSocket =
 
 proc getLoop*(s: RepSocket): Loop {.inline.} = s.loop
 proc run*(s: RepSocket) {.inline.} = s.loop.run()
+proc runOnce*(s: RepSocket) {.inline.} = s.loop.runOnce()
 proc stop*(s: RepSocket) {.inline.} = s.loop.stop()
+proc stopped*(s: RepSocket): bool {.inline.} = s.loop.stopped()
+proc addTimer*(s: RepSocket; delayMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addTimer(delayMs, cb)
+proc addInterval*(s: RepSocket; intervalMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addInterval(intervalMs, cb)
+proc cancelTimer*(s: RepSocket; id: TimerId) {.inline.} =
+  s.loop.cancelTimer(id)
+proc pauseTimer*(s: RepSocket; id: TimerId) {.inline.} =
+  s.loop.pauseTimer(id)
+proc resumeTimer*(s: RepSocket; id: TimerId) {.inline.} =
+  s.loop.resumeTimer(id)
+proc deferCall*(s: RepSocket; cb: Callback) {.inline.} =
+  s.loop.deferCall(cb)
 
 proc send*(rep: RepSocket; data: string): bool {.discardable.} =
   ## Returns false when no reply was sent (no connection, not established,

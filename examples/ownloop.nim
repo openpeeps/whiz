@@ -1,5 +1,6 @@
 ## examples/ownloop.nim — Sockets that own their event loop (no manual newLoop).
 ## The server creates the loop; the client borrows it via getLoop().
+## Timers run straight off the socket, so `Loop` never appears here.
 ## Run: nim c -r examples/ownloop.nim
 import whiz/pair
 
@@ -18,11 +19,11 @@ cli.onMessage = proc(data: openArray[byte]) =
   echo "client got: ", toStr(data)
   srv.stop()
 
-discard srv.getLoop().addTimer(50) do (id: int):
+discard srv.addTimer(50) do (id: int):
   cli.connect("127.0.0.1", 5560)
-discard srv.getLoop().addTimer(250) do (id: int):
+discard srv.addTimer(250) do (id: int):
   discard cli.send("hello from client")
-discard srv.getLoop().addTimer(2000) do (id: int):
+discard srv.addTimer(2000) do (id: int):
   echo "(timeout)"; srv.stop()
 srv.run() # drives both sockets; srv.close() frees the loop below
 cli.close()

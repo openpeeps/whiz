@@ -34,7 +34,26 @@ proc newTopicHub*(): TopicHub =
 
 proc getLoop*(h: TopicHub): Loop {.inline.} = h.loop
 proc run*(h: TopicHub) {.inline.} = h.loop.run()
+proc runOnce*(h: TopicHub) {.inline.} = h.loop.runOnce()
 proc stop*(h: TopicHub) {.inline.} = h.loop.stop()
+proc stopped*(h: TopicHub): bool {.inline.} = h.loop.stopped()
+proc addTimer*(h: TopicHub; delayMs: int; cb: TimerCallback): TimerId {.inline.} =
+  h.loop.addTimer(delayMs, cb)
+proc addInterval*(h: TopicHub; intervalMs: int; cb: TimerCallback): TimerId {.inline.} =
+  h.loop.addInterval(intervalMs, cb)
+proc cancelTimer*(h: TopicHub; id: TimerId) {.inline.} =
+  h.loop.cancelTimer(id)
+proc pauseTimer*(h: TopicHub; id: TimerId) {.inline.} =
+  h.loop.pauseTimer(id)
+proc resumeTimer*(h: TopicHub; id: TimerId) {.inline.} =
+  h.loop.resumeTimer(id)
+proc deferCall*(h: TopicHub; cb: Callback) {.inline.} =
+  h.loop.deferCall(cb)
+
+proc close*(h: TopicHub) =
+  h.subs.clear()
+  if h.ownsLoop and h.loop != nil:
+    h.loop.close()
 
 proc subscribe*(hub: TopicHub; topic: string; handler: TopicHandler) =
   if hub.subs.hasKey(topic):
@@ -189,10 +208,21 @@ proc pendingBytes*(sub: SubSocket): int =
 
 # ── PubSocket ────────────────────────────────────────────────────────────────
 
-proc newPubSocket*(loop: Loop; address: string; port: int = 0;
-                   transport: Transport = TransportTcp): PubSocket =
-  result = PubSocket(loop: loop, subs: @[], ownsLoop: false)
-  let ps = result
+proc newPubSocket*(loop: Loop): PubSocket =
+  ## Creates a PUB socket on `loop`. Call `bind` to listen.
+  PubSocket(loop: loop, subs: @[], ownsLoop: false)
+
+proc newPubSocket*(): PubSocket =
+  ## Creates a PUB socket with its own event loop. Call `bind` to listen;
+  ## `close` frees the owned loop.
+  PubSocket(loop: newLoop(), subs: @[], ownsLoop: true)
+
+proc `bind`*(pub: PubSocket; address: string; port: int = 0;
+             transport: Transport = TransportTcp) =
+  let ps = pub
+  if ps.server != nil:
+    ps.server.close()
+    ps.server = nil
 
   proc feedData(conn: Connection; data: openArray[byte]) =
     let zc = cast[ZmtpConnection](conn.data)
@@ -240,29 +270,64 @@ proc newPubSocket*(loop: Loop; address: string; port: int = 0;
       zc.state = ZmtpClosed
       if zc.onClose != nil: zc.onClose(zc)
 
-  result.server = newTcpServer(loop, onAccept = onAccept, onData = feedData,
-                               onClose = onConnClosed)
+  ps.server = newTcpServer(ps.loop, onAccept = onAccept, onData = feedData,
+                           onClose = onConnClosed)
   case transport
   of TransportTcp:
-    result.server.listen(address, port)
+    ps.server.listen(address, port)
   of TransportUnix:
     when not defined(windows):
-      result.server.listenUnix(address)
+      ps.server.listenUnix(address)
     else:
       raise newException(NetError, "Unix sockets not supported on Windows")
+
+proc newPubSocket*(loop: Loop; address: string; port: int = 0;
+                   transport: Transport = TransportTcp): PubSocket =
+  ## Binds immediately (legacy convenience).
+  ## Prefer `newPubSocket(loop)` + `bind` to match the other sockets.
+  result = newPubSocket(loop)
+  result.bind(address, port, transport)
 
 proc newPubSocket*(address: string; port: int = 0;
                    transport: Transport = TransportTcp): PubSocket =
   ## Creates a PUB socket with its own event loop and binds immediately.
-  result = newPubSocket(newLoop(), address, port, transport)
-  result.ownsLoop = true
+  result = newPubSocket()
+  result.bind(address, port, transport)
 
 proc getLoop*(s: PubSocket): Loop {.inline.} = s.loop
 proc getLoop*(s: SubSocket): Loop {.inline.} = s.loop
 proc run*(s: PubSocket) {.inline.} = s.loop.run()
 proc run*(s: SubSocket) {.inline.} = s.loop.run()
+proc runOnce*(s: PubSocket) {.inline.} = s.loop.runOnce()
+proc runOnce*(s: SubSocket) {.inline.} = s.loop.runOnce()
 proc stop*(s: PubSocket) {.inline.} = s.loop.stop()
 proc stop*(s: SubSocket) {.inline.} = s.loop.stop()
+proc stopped*(s: PubSocket): bool {.inline.} = s.loop.stopped()
+proc stopped*(s: SubSocket): bool {.inline.} = s.loop.stopped()
+proc addTimer*(s: PubSocket; delayMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addTimer(delayMs, cb)
+proc addTimer*(s: SubSocket; delayMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addTimer(delayMs, cb)
+proc addInterval*(s: PubSocket; intervalMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addInterval(intervalMs, cb)
+proc addInterval*(s: SubSocket; intervalMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addInterval(intervalMs, cb)
+proc cancelTimer*(s: PubSocket; id: TimerId) {.inline.} =
+  s.loop.cancelTimer(id)
+proc cancelTimer*(s: SubSocket; id: TimerId) {.inline.} =
+  s.loop.cancelTimer(id)
+proc pauseTimer*(s: PubSocket; id: TimerId) {.inline.} =
+  s.loop.pauseTimer(id)
+proc pauseTimer*(s: SubSocket; id: TimerId) {.inline.} =
+  s.loop.pauseTimer(id)
+proc resumeTimer*(s: PubSocket; id: TimerId) {.inline.} =
+  s.loop.resumeTimer(id)
+proc resumeTimer*(s: SubSocket; id: TimerId) {.inline.} =
+  s.loop.resumeTimer(id)
+proc deferCall*(s: PubSocket; cb: Callback) {.inline.} =
+  s.loop.deferCall(cb)
+proc deferCall*(s: SubSocket; cb: Callback) {.inline.} =
+  s.loop.deferCall(cb)
 
 proc close*(pub: PubSocket) =
   for sub in pub.subs:

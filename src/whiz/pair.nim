@@ -146,7 +146,23 @@ proc newPairSocket*(): PairSocket =
 
 proc getLoop*(s: PairSocket): Loop {.inline.} = s.loop
 proc run*(s: PairSocket) {.inline.} = s.loop.run()
+proc runOnce*(s: PairSocket) {.inline.} = s.loop.runOnce()
 proc stop*(s: PairSocket) {.inline.} = s.loop.stop()
+proc stopped*(s: PairSocket): bool {.inline.} = s.loop.stopped()
+proc addTimer*(s: PairSocket; delayMs: int; cb: TimerCallback): TimerId {.inline.} =
+  ## Schedules `cb` on the socket's event loop (owned or borrowed).
+  ## Lets callers avoid touching `Loop` directly.
+  s.loop.addTimer(delayMs, cb)
+proc addInterval*(s: PairSocket; intervalMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addInterval(intervalMs, cb)
+proc cancelTimer*(s: PairSocket; id: TimerId) {.inline.} =
+  s.loop.cancelTimer(id)
+proc pauseTimer*(s: PairSocket; id: TimerId) {.inline.} =
+  s.loop.pauseTimer(id)
+proc resumeTimer*(s: PairSocket; id: TimerId) {.inline.} =
+  s.loop.resumeTimer(id)
+proc deferCall*(s: PairSocket; cb: Callback) {.inline.} =
+  s.loop.deferCall(cb)
 
 proc send*(pair: PairSocket; data: string): bool {.discardable.} =
   ## Returns false when the message was not delivered (no connection,

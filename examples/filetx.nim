@@ -14,17 +14,16 @@ block: # make a small source file
     f.write(byte((i and 0x7F) + 32).char)
   f.close()
 
-let loop = newLoop()
-let srv = newPairSocket(loop)
+let srv = newPairSocket()
 srv.`bind`("127.0.0.1", 5559)
-let cli = newPairSocket(loop)
+let cli = newPairSocket(srv.getLoop())
 
 var receiver: FileReceiver
 var sender: FileSender
 
-discard loop.addTimer(50) do (id: int):
+discard srv.addTimer(50) do (id: int):
   cli.connect("127.0.0.1", 5559)
-discard loop.addTimer(250) do (id: int):
+discard srv.addTimer(250) do (id: int):
   sender = newFileSender(cli.conn, SrcPath)
   sender.onProgress = proc(sent, total: int64) =
     if sent mod 8192 == 0: echo "sent ", sent, "/", total
@@ -40,10 +39,10 @@ discard loop.addTimer(250) do (id: int):
         if got mod 8192 == 0: echo "received ", got, "/", total
       receiver.onComplete = proc(path: string) =
         echo "saved to ", path, " (", getFileSize(path), " bytes)"
-        loop.stop()
+        srv.stop()
     discard receiver.feed(data)
   sender.start()
-discard loop.addTimer(5000) do (id: int):
-  echo "(timeout)"; loop.stop()
-loop.run()
-cli.close(); srv.close(); loop.close()
+discard srv.addTimer(5000) do (id: int):
+  echo "(timeout)"; srv.stop()
+srv.run()
+cli.close(); srv.close()

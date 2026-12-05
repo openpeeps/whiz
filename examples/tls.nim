@@ -16,28 +16,27 @@ proc toStr(data: openArray[byte]): string =
   result = newString(data.len)
   if data.len > 0: copyMem(addr result[0], unsafeAddr data[0], data.len)
 
-let loop = newLoop()
-let srv = newPairSocket(loop)
+let srv = newPairSocket()
 srv.setTlsServer(CertFile, KeyFile)
 srv.setTlsAlpn(["zmtp/3.0"])
 srv.setTlsKtlsAuto()
 srv.`bind`("127.0.0.1", 5557)
-let cli = newPairSocket(loop)
+let cli = newPairSocket(srv.getLoop())
 cli.setTlsClient(verifyPeer = false)
 cli.setTlsAlpn(["zmtp/3.0"])
 
 srv.onMessage = proc(data: openArray[byte]) =
   echo "server got over TLS: ", toStr(data)
   echo "pending bytes: ", srv.pendingBytes()
-  loop.stop()
+  srv.stop()
 
-discard loop.addTimer(50) do (id: int):
+discard srv.addTimer(50) do (id: int):
   cli.connect("127.0.0.1", 5557)
-discard loop.addTimer(400) do (id: int):
+discard srv.addTimer(400) do (id: int):
   discard cli.send("hello tls")
-discard loop.addTimer(2000) do (id: int):
-  echo "(timeout)"; loop.stop()
-loop.run()
-cli.close(); srv.close(); loop.close()
+discard srv.addTimer(2000) do (id: int):
+  echo "(timeout)"; srv.stop()
+srv.run()
+cli.close(); srv.close()
 try: removeFile(CertFile); removeFile(KeyFile)
 except OSError: discard

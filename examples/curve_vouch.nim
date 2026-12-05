@@ -12,24 +12,23 @@ let (srvSec, srvPub) = generateCurveKeypair()
 let (cliSec, cliPub) = generateCurveKeypair()
 let (vouchSec, vouchPub) = generateVouchKeypair()
 
-let loop = newLoop()
-let srv = newPairSocket(loop)
+let srv = newPairSocket()
 srv.setCurveKeypair(srvPub, srvSec)
 srv.setCurveExpectedVouch(vouchPub)
 srv.`bind`("127.0.0.1", 5556)
-let cli = newPairSocket(loop)
+let cli = newPairSocket(srv.getLoop())
 cli.setCurveClient(cliPub, cliSec, srvPub)
 cli.setCurveVouch(vouchPub, vouchSec)
 
 srv.onMessage = proc(data: openArray[byte]) =
   echo "server got (vouched): ", toStr(data)
-  loop.stop()
+  srv.stop()
 
-discard loop.addTimer(50) do (id: int):
+discard srv.addTimer(50) do (id: int):
   cli.connect("127.0.0.1", 5556)
-discard loop.addTimer(400) do (id: int):
+discard srv.addTimer(400) do (id: int):
   discard cli.send("vouched hello")
-discard loop.addTimer(2000) do (id: int):
-  echo "(timeout)"; loop.stop()
-loop.run()
-cli.close(); srv.close(); loop.close()
+discard srv.addTimer(2000) do (id: int):
+  echo "(timeout)"; srv.stop()
+srv.run()
+cli.close(); srv.close()

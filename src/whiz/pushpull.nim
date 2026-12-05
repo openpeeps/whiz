@@ -132,7 +132,21 @@ proc newPushSocket*(): PushSocket =
 
 proc getLoop*(s: PushSocket): Loop {.inline.} = s.loop
 proc run*(s: PushSocket) {.inline.} = s.loop.run()
+proc runOnce*(s: PushSocket) {.inline.} = s.loop.runOnce()
 proc stop*(s: PushSocket) {.inline.} = s.loop.stop()
+proc stopped*(s: PushSocket): bool {.inline.} = s.loop.stopped()
+proc addTimer*(s: PushSocket; delayMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addTimer(delayMs, cb)
+proc addInterval*(s: PushSocket; intervalMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addInterval(intervalMs, cb)
+proc cancelTimer*(s: PushSocket; id: TimerId) {.inline.} =
+  s.loop.cancelTimer(id)
+proc pauseTimer*(s: PushSocket; id: TimerId) {.inline.} =
+  s.loop.pauseTimer(id)
+proc resumeTimer*(s: PushSocket; id: TimerId) {.inline.} =
+  s.loop.resumeTimer(id)
+proc deferCall*(s: PushSocket; cb: Callback) {.inline.} =
+  s.loop.deferCall(cb)
 
 proc send*(push: PushSocket; data: string): bool {.discardable.} =
   ## Round-robins to the next connected PULL. Returns false when nothing was
@@ -274,7 +288,21 @@ proc newPullSocket*(): PullSocket =
 
 proc getLoop*(s: PullSocket): Loop {.inline.} = s.loop
 proc run*(s: PullSocket) {.inline.} = s.loop.run()
+proc runOnce*(s: PullSocket) {.inline.} = s.loop.runOnce()
 proc stop*(s: PullSocket) {.inline.} = s.loop.stop()
+proc stopped*(s: PullSocket): bool {.inline.} = s.loop.stopped()
+proc addTimer*(s: PullSocket; delayMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addTimer(delayMs, cb)
+proc addInterval*(s: PullSocket; intervalMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addInterval(intervalMs, cb)
+proc cancelTimer*(s: PullSocket; id: TimerId) {.inline.} =
+  s.loop.cancelTimer(id)
+proc pauseTimer*(s: PullSocket; id: TimerId) {.inline.} =
+  s.loop.pauseTimer(id)
+proc resumeTimer*(s: PullSocket; id: TimerId) {.inline.} =
+  s.loop.resumeTimer(id)
+proc deferCall*(s: PullSocket; cb: Callback) {.inline.} =
+  s.loop.deferCall(cb)
 
 proc send*(pull: PullSocket; data: string): bool {.discardable.} =
   ## Sends to the most recently connected PUSH peer. Returns false when

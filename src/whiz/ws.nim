@@ -78,7 +78,21 @@ proc newWsPairSocket*(): WsPairSocket =
 
 proc getLoop*(s: WsPairSocket): Loop {.inline.} = s.loop
 proc run*(s: WsPairSocket) {.inline.} = s.loop.run()
+proc runOnce*(s: WsPairSocket) {.inline.} = s.loop.runOnce()
 proc stop*(s: WsPairSocket) {.inline.} = s.loop.stop()
+proc stopped*(s: WsPairSocket): bool {.inline.} = s.loop.stopped()
+proc addTimer*(s: WsPairSocket; delayMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addTimer(delayMs, cb)
+proc addInterval*(s: WsPairSocket; intervalMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addInterval(intervalMs, cb)
+proc cancelTimer*(s: WsPairSocket; id: TimerId) {.inline.} =
+  s.loop.cancelTimer(id)
+proc pauseTimer*(s: WsPairSocket; id: TimerId) {.inline.} =
+  s.loop.pauseTimer(id)
+proc resumeTimer*(s: WsPairSocket; id: TimerId) {.inline.} =
+  s.loop.resumeTimer(id)
+proc deferCall*(s: WsPairSocket; cb: Callback) {.inline.} =
+  s.loop.deferCall(cb)
 proc send*(s: WsPairSocket; data: string): bool {.discardable.} =
   if s.zc != nil and s.zc.state == ZmtpEstablished:
     return s.zc.sendMessage(data.toOpenArrayByte(0, data.high))
@@ -217,7 +231,21 @@ proc newWsPubSocket*(): WsPubSocket =
 
 proc getLoop*(s: WsPubSocket): Loop {.inline.} = s.loop
 proc run*(s: WsPubSocket) {.inline.} = s.loop.run()
+proc runOnce*(s: WsPubSocket) {.inline.} = s.loop.runOnce()
 proc stop*(s: WsPubSocket) {.inline.} = s.loop.stop()
+proc stopped*(s: WsPubSocket): bool {.inline.} = s.loop.stopped()
+proc addTimer*(s: WsPubSocket; delayMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addTimer(delayMs, cb)
+proc addInterval*(s: WsPubSocket; intervalMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addInterval(intervalMs, cb)
+proc cancelTimer*(s: WsPubSocket; id: TimerId) {.inline.} =
+  s.loop.cancelTimer(id)
+proc pauseTimer*(s: WsPubSocket; id: TimerId) {.inline.} =
+  s.loop.pauseTimer(id)
+proc resumeTimer*(s: WsPubSocket; id: TimerId) {.inline.} =
+  s.loop.resumeTimer(id)
+proc deferCall*(s: WsPubSocket; cb: Callback) {.inline.} =
+  s.loop.deferCall(cb)
 
 proc close*(s: WsPubSocket) =
   for sub in s.subs:
@@ -312,7 +340,21 @@ proc newWsSubSocket*(): WsSubSocket =
 
 proc getLoop*(s: WsSubSocket): Loop {.inline.} = s.loop
 proc run*(s: WsSubSocket) {.inline.} = s.loop.run()
+proc runOnce*(s: WsSubSocket) {.inline.} = s.loop.runOnce()
 proc stop*(s: WsSubSocket) {.inline.} = s.loop.stop()
+proc stopped*(s: WsSubSocket): bool {.inline.} = s.loop.stopped()
+proc addTimer*(s: WsSubSocket; delayMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addTimer(delayMs, cb)
+proc addInterval*(s: WsSubSocket; intervalMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addInterval(intervalMs, cb)
+proc cancelTimer*(s: WsSubSocket; id: TimerId) {.inline.} =
+  s.loop.cancelTimer(id)
+proc pauseTimer*(s: WsSubSocket; id: TimerId) {.inline.} =
+  s.loop.pauseTimer(id)
+proc resumeTimer*(s: WsSubSocket; id: TimerId) {.inline.} =
+  s.loop.resumeTimer(id)
+proc deferCall*(s: WsSubSocket; cb: Callback) {.inline.} =
+  s.loop.deferCall(cb)
 
 proc close*(s: WsSubSocket) =
   for zc in s.zcs:
@@ -434,7 +476,21 @@ proc newWsReqSocket*(): WsReqSocket =
 
 proc getLoop*(s: WsReqSocket): Loop {.inline.} = s.loop
 proc run*(s: WsReqSocket) {.inline.} = s.loop.run()
+proc runOnce*(s: WsReqSocket) {.inline.} = s.loop.runOnce()
 proc stop*(s: WsReqSocket) {.inline.} = s.loop.stop()
+proc stopped*(s: WsReqSocket): bool {.inline.} = s.loop.stopped()
+proc addTimer*(s: WsReqSocket; delayMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addTimer(delayMs, cb)
+proc addInterval*(s: WsReqSocket; intervalMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addInterval(intervalMs, cb)
+proc cancelTimer*(s: WsReqSocket; id: TimerId) {.inline.} =
+  s.loop.cancelTimer(id)
+proc pauseTimer*(s: WsReqSocket; id: TimerId) {.inline.} =
+  s.loop.pauseTimer(id)
+proc resumeTimer*(s: WsReqSocket; id: TimerId) {.inline.} =
+  s.loop.resumeTimer(id)
+proc deferCall*(s: WsReqSocket; cb: Callback) {.inline.} =
+  s.loop.deferCall(cb)
 
 proc send*(s: WsReqSocket; data: string): bool {.discardable.} =
   if s.zc != nil and s.zc.state == ZmtpEstablished and not s.waiting:
@@ -528,7 +584,21 @@ proc newWsRepSocket*(): WsRepSocket =
 
 proc getLoop*(s: WsRepSocket): Loop {.inline.} = s.loop
 proc run*(s: WsRepSocket) {.inline.} = s.loop.run()
+proc runOnce*(s: WsRepSocket) {.inline.} = s.loop.runOnce()
 proc stop*(s: WsRepSocket) {.inline.} = s.loop.stop()
+proc stopped*(s: WsRepSocket): bool {.inline.} = s.loop.stopped()
+proc addTimer*(s: WsRepSocket; delayMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addTimer(delayMs, cb)
+proc addInterval*(s: WsRepSocket; intervalMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addInterval(intervalMs, cb)
+proc cancelTimer*(s: WsRepSocket; id: TimerId) {.inline.} =
+  s.loop.cancelTimer(id)
+proc pauseTimer*(s: WsRepSocket; id: TimerId) {.inline.} =
+  s.loop.pauseTimer(id)
+proc resumeTimer*(s: WsRepSocket; id: TimerId) {.inline.} =
+  s.loop.resumeTimer(id)
+proc deferCall*(s: WsRepSocket; cb: Callback) {.inline.} =
+  s.loop.deferCall(cb)
 
 proc send*(s: WsRepSocket; data: string): bool {.discardable.} =
   if s.zc != nil and s.zc.state == ZmtpEstablished and s.hasRequest:
@@ -619,7 +689,21 @@ proc newWsPushSocket*(): WsPushSocket =
 
 proc getLoop*(s: WsPushSocket): Loop {.inline.} = s.loop
 proc run*(s: WsPushSocket) {.inline.} = s.loop.run()
+proc runOnce*(s: WsPushSocket) {.inline.} = s.loop.runOnce()
 proc stop*(s: WsPushSocket) {.inline.} = s.loop.stop()
+proc stopped*(s: WsPushSocket): bool {.inline.} = s.loop.stopped()
+proc addTimer*(s: WsPushSocket; delayMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addTimer(delayMs, cb)
+proc addInterval*(s: WsPushSocket; intervalMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addInterval(intervalMs, cb)
+proc cancelTimer*(s: WsPushSocket; id: TimerId) {.inline.} =
+  s.loop.cancelTimer(id)
+proc pauseTimer*(s: WsPushSocket; id: TimerId) {.inline.} =
+  s.loop.pauseTimer(id)
+proc resumeTimer*(s: WsPushSocket; id: TimerId) {.inline.} =
+  s.loop.resumeTimer(id)
+proc deferCall*(s: WsPushSocket; cb: Callback) {.inline.} =
+  s.loop.deferCall(cb)
 
 proc send*(s: WsPushSocket; data: string): bool {.discardable.} =
   if s.zcs.len == 0: return false
@@ -765,7 +849,21 @@ proc newWsPullSocket*(): WsPullSocket =
 
 proc getLoop*(s: WsPullSocket): Loop {.inline.} = s.loop
 proc run*(s: WsPullSocket) {.inline.} = s.loop.run()
+proc runOnce*(s: WsPullSocket) {.inline.} = s.loop.runOnce()
 proc stop*(s: WsPullSocket) {.inline.} = s.loop.stop()
+proc stopped*(s: WsPullSocket): bool {.inline.} = s.loop.stopped()
+proc addTimer*(s: WsPullSocket; delayMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addTimer(delayMs, cb)
+proc addInterval*(s: WsPullSocket; intervalMs: int; cb: TimerCallback): TimerId {.inline.} =
+  s.loop.addInterval(intervalMs, cb)
+proc cancelTimer*(s: WsPullSocket; id: TimerId) {.inline.} =
+  s.loop.cancelTimer(id)
+proc pauseTimer*(s: WsPullSocket; id: TimerId) {.inline.} =
+  s.loop.pauseTimer(id)
+proc resumeTimer*(s: WsPullSocket; id: TimerId) {.inline.} =
+  s.loop.resumeTimer(id)
+proc deferCall*(s: WsPullSocket; cb: Callback) {.inline.} =
+  s.loop.deferCall(cb)
 
 proc send*(s: WsPullSocket; data: string): bool {.discardable.} =
   if s.zcs.len == 0: return false

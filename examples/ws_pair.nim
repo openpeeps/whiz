@@ -6,25 +6,24 @@ proc toStr(data: openArray[byte]): string =
   result = newString(data.len)
   if data.len > 0: copyMem(addr result[0], unsafeAddr data[0], data.len)
 
-let loop = newLoop()
-let srv = newWsPairSocket(loop)
+let srv = newWsPairSocket()
 srv.`bind`("127.0.0.1", 5558, opts = WsTransportOptions(
   permessageDeflate: false, pingIntervalMs: 1000,
   maxFrameSize: DefaultMaxFrameSize, idleTimeoutMs: 0))
-let cli = newWsPairSocket(loop)
+let cli = newWsPairSocket(srv.getLoop())
 
 srv.onMessage = proc(data: openArray[byte]) =
   echo "server got over WS: ", toStr(data)
-  loop.stop()
+  srv.stop()
 
-discard loop.addTimer(100) do (id: int):
+discard srv.addTimer(100) do (id: int):
   cli.connect("127.0.0.1", 5558, opts = WsTransportOptions(
     permessageDeflate: false, pingIntervalMs: 1000,
     maxFrameSize: DefaultMaxFrameSize, idleTimeoutMs: 0))
-discard loop.addTimer(500) do (id: int):
+discard srv.addTimer(500) do (id: int):
   discard cli.send("hello ws")
   echo "client pending bytes: ", cli.pendingBytes()
-discard loop.addTimer(2000) do (id: int):
-  echo "(timeout)"; loop.stop()
-loop.run()
-cli.close(); srv.close(); loop.close()
+discard srv.addTimer(2000) do (id: int):
+  echo "(timeout)"; srv.stop()
+srv.run()
+cli.close(); srv.close()
