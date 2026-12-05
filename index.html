@@ -72,14 +72,16 @@
 <li><tt class="docutils literal"><span class="pre"><span class="Keyword">import</span> <span class="Identifier">whiz</span><span class="Operator">/</span><span class="Identifier">reqrep</span></span></tt>     — REQ/REP (request-reply)</li>
 <li><tt class="docutils literal"><span class="pre"><span class="Keyword">import</span> <span class="Identifier">whiz</span><span class="Operator">/</span><span class="Identifier">pushpull</span></span></tt>   — PUSH/PULL (pipeline)</li>
 <li><tt class="docutils literal"><span class="pre"><span class="Keyword">import</span> <span class="Identifier">whiz</span><span class="Operator">/</span><span class="Identifier">clientserver</span></span></tt> — CLIENT/SERVER (stream)</li>
+<li><tt class="docutils literal"><span class="pre"><span class="Keyword">import</span> <span class="Identifier">whiz</span><span class="Operator">/</span><span class="Identifier">radiodish</span></span></tt>  - RADIO/DISH (datagram over UDP)</li>
 <li><tt class="docutils literal"><span class="pre"><span class="Keyword">import</span> <span class="Identifier">whiz</span><span class="Operator">/</span><span class="Identifier">zmtp</span></span></tt>       — ZMTP 3.0 wire protocol primitives</li>
 <li><tt class="docutils literal"><span class="pre"><span class="Keyword">import</span> <span class="Identifier">whiz</span><span class="Operator">/</span><span class="Identifier">filetx</span></span></tt>     — File transfer over ZMTP</li>
 <li><tt class="docutils literal"><span class="pre"><span class="Keyword">import</span> <span class="Identifier">whiz</span><span class="Operator">/</span><span class="Identifier">ws</span></span></tt>         — WebSocket transport (all patterns over WS)</li>
+<li><tt class="docutils literal"><span class="pre"><span class="Keyword">import</span> <span class="Identifier">whiz</span><span class="Operator">/</span><span class="Identifier">dtls</span></span></tt>       - DTLS 1.2 transport (UDP, POSIX, NULL only)</li>
 <li><tt class="docutils literal"><span class="pre"><span class="Keyword">import</span> <span class="Identifier">whiz</span><span class="Operator">/</span><span class="Identifier">tls</span></span></tt>        — TLS transport config (TCP, POSIX only)</li>
 <li><tt class="docutils literal"><span class="pre"><span class="Keyword">import</span> <span class="Identifier">whiz</span><span class="Operator">/</span><span class="Identifier">curve</span></span></tt>      — CURVE security (X25519 + vouch)</li>
 <li><tt class="docutils literal"><span class="pre"><span class="Keyword">import</span> <span class="Identifier">whiz</span><span class="Operator">/</span><span class="Identifier">auth</span></span></tt>       — PLAIN + ZAP auth</li>
 </ul>
-<p>Or import everything at once with: <tt class="docutils literal"><span class="pre"><span class="Keyword">import</span> <span class="Identifier">whiz</span><span class="Operator">/</span><span class="Punctuation">[</span><span class="Identifier">zmtp</span><span class="Punctuation">,</span> <span class="Identifier">pair</span><span class="Punctuation">,</span> <span class="Identifier">pubsub</span><span class="Punctuation">,</span> <span class="Identifier">reqrep</span><span class="Punctuation">,</span> <span class="Identifier">pushpull</span><span class="Punctuation">,</span> <span class="Identifier">clientserver</span><span class="Punctuation">,</span> <span class="Identifier">filetx</span><span class="Punctuation">,</span> <span class="Identifier">ws</span><span class="Punctuation">,</span> <span class="Identifier">tls</span><span class="Punctuation">,</span> <span class="Identifier">curve</span><span class="Punctuation">,</span> <span class="Identifier">auth</span><span class="Punctuation">]</span></span></tt></p>
+<p>Or import everything at once with: <tt class="docutils literal"><span class="pre"><span class="Keyword">import</span> <span class="Identifier">whiz</span><span class="Operator">/</span><span class="Punctuation">[</span><span class="Identifier">zmtp</span><span class="Punctuation">,</span> <span class="Identifier">pair</span><span class="Punctuation">,</span> <span class="Identifier">pubsub</span><span class="Punctuation">,</span> <span class="Identifier">reqrep</span><span class="Punctuation">,</span> <span class="Identifier">pushpull</span><span class="Punctuation">,</span> <span class="Identifier">clientserver</span><span class="Punctuation">,</span> <span class="Identifier">radiodish</span><span class="Punctuation">,</span> <span class="Identifier">filetx</span><span class="Punctuation">,</span> <span class="Identifier">ws</span><span class="Punctuation">,</span> <span class="Identifier">dtls</span><span class="Punctuation">,</span> <span class="Identifier">tls</span><span class="Punctuation">,</span> <span class="Identifier">curve</span><span class="Punctuation">,</span> <span class="Identifier">auth</span><span class="Punctuation">]</span></span></tt></p>
 </p>
     
   </div>
@@ -88,7 +90,7 @@
       <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-11-18 13:05:30 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-05 19:07:37 UTC</small>
       </div>
     </div>
   </div>
