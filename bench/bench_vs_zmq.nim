@@ -1,4 +1,4 @@
-## tests/bench_vs_zmq.nim — Head-to-head whiz vs ØMQ (C libzmq via pkg/zmq).
+## bench/bench_vs_zmq.nim — Head-to-head whiz vs ØMQ (C libzmq via pkg/zmq).
 ##
 ## Same scenarios, same payloads, same machine, back-to-back:
 ##   pair_latency    N=5000 x 1B      (round-trip)
@@ -6,8 +6,9 @@
 ##   reqrep          N=5000 x 128B    (round-trip)
 ##   pushpull_1worker N=10000 x 128B  (one-way flood)
 ##
-## Needs libzmq at runtime (MacPorts default shown):
-##   DYLD_LIBRARY_PATH=/opt/local/lib nim c -d:release -r tests/bench_vs_zmq.nim
+## Needs libzmq at runtime plus the pkg/zmq Nim package (not a whiz
+## dependency; install it separately to build this bench). MacPorts default shown:
+##   DYLD_LIBRARY_PATH=/opt/local/lib nim c -d:release -r bench/bench_vs_zmq.nim
 ## Or build once and run with the env var set.
 
 import whiz/pair

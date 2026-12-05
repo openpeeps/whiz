@@ -121,8 +121,8 @@ cli.setCurveVouch(vouchPub, vouchSec)
 
 ### vs ØMQ (C libzmq 5.2.5 via pkg/zmq)
 
-Same scenarios, same payloads, same machine, back-to-back (`tests/bench_vs_zmq.nim`,
-`DYLD_LIBRARY_PATH=/opt/local/lib nim c -d:release -r tests/bench_vs_zmq.nim`).
+Same scenarios, same payloads, same machine, back-to-back (`bench/bench_vs_zmq.nim`,
+`DYLD_LIBRARY_PATH=/opt/local/lib nim c -d:release -r bench/bench_vs_zmq.nim`).
 whiz peers share one event loop; ØMQ uses its blocking API with a helper
 thread per bench. Loopback TCP.
 
@@ -183,7 +183,7 @@ all verified with `nimble benchVsZmq` and `nimble benchMem`:
 
 Memory stays flat by construction: per-connection pools grow once to the
 largest frame then stay flat, and a repeated 20k-message flood retains
-~0 B/message on round two (`tests/bench_mem.nim`).
+~0 B/message on round two (`bench/bench_mem.nim`).
 
 **Column legend:**
 - `benchmark` — test name: `{pattern}_{scenario}_{transport}` (`_tcp` or `_unix`)

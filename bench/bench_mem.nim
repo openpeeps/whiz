@@ -1,8 +1,8 @@
-## tests/bench_mem.nim — Memory benchmarks for whiz transports.
+## bench/bench_mem.nim — Memory benchmarks for whiz transports.
 ##
 ## Measures GC live/total memory around sustained loads plus the
 ## per-connection scratch pool bounds. Run:
-##   nim c -d:release -r tests/bench_mem.nim
+##   nim c -d:release -r bench/bench_mem.nim
 ##
 ## Methodology: GC_fullCollect before each snapshot so `occupied` is live
 ## (retained) memory; `total` is allocator-held pages. Deltas across a

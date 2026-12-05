@@ -7,7 +7,7 @@ import std/[unittest, os]
 var nextPort = 27000
 proc allocPort: int = result = nextPort; inc nextPort
 
-const TmpDir = "/tmp/powpow_test_filetx"
+let TmpDir = getTempDir() / "powpow_test_filetx"
 
 proc writeTestFile(path: string; size: int) =
   var f = open(path, fmWrite)

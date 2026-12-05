@@ -25,6 +25,41 @@ import ./zmtp
 
 export loop, types, dtls, zmtp
 
+when defined(windows):
+  ## powpow exposes only the DTLS context constructors on Windows; the
+  ## session and server procs below exist so this module compiles there.
+  ## Like their powpow counterparts, they raise DtlsError when called.
+  proc send*(sess: DtlsSession; data: openArray[byte]): int =
+    raise newException(DtlsError, "DTLS is not supported on Windows")
+
+  proc close*(sess: DtlsSession) =
+    raise newException(DtlsError, "DTLS is not supported on Windows")
+
+  proc close*(srv: DtlsServer) =
+    raise newException(DtlsError, "DTLS is not supported on Windows")
+
+  proc newDtlsServer*(loop: Loop; address: string; port: int;
+                      ctx: DtlsContext;
+                      onData: proc(sess: DtlsSession;
+                                  data: openArray[byte]) {.closure.};
+                      onHandshakeDone: proc(sess: DtlsSession) {.closure.} = nil;
+                      onClose: proc(sess: DtlsSession) {.closure.} = nil;
+                      onError: proc(sess: DtlsSession;
+                                   msg: string) {.closure.} = nil;
+                      config = defaultDtlsConfig()): DtlsServer =
+    raise newException(DtlsError, "DTLS is not supported on Windows")
+
+  proc connectDtls*(loop: Loop; address: string; port: int;
+                    ctx: DtlsContext;
+                    onData: proc(sess: DtlsSession;
+                                data: openArray[byte]) {.closure.} = nil;
+                    onHandshakeDone: proc(sess: DtlsSession) {.closure.} = nil;
+                    onClose: proc(sess: DtlsSession) {.closure.} = nil;
+                    onError: proc(sess: DtlsSession;
+                                 msg: string) {.closure.} = nil;
+                    config = defaultDtlsConfig()): DtlsSession =
+    raise newException(DtlsError, "DTLS is not supported on Windows")
+
 type
   DtlsPeer = ref object
     sess: DtlsSession

@@ -17,9 +17,6 @@
 ##   before dispatching each chunk, providing natural back-pressure.
 
 import std/os
-when not defined(windows):
-  import posix
-  proc c_read(fd: cint; buf: pointer; count: csize_t): cint {.importc: "read", header: "<unistd.h>".}
 import powpow/[loop, types, net/tcp]
 import powpow/net/common
 import ./zmtp
@@ -124,7 +121,7 @@ proc sendChunkViaRead(fs: FileSender; toSend: int) =
   fs.sendBuf[0] = FTypeChunk
   writeI64(cast[ptr UncheckedArray[byte]](addr fs.sendBuf[1]), 0, fs.offset)
   if toSend > 0:
-    let n = c_read(cint(fs.fd), cast[pointer](addr fs.sendBuf[9]), csize_t(toSend))
+    let n = readFile(fs.fd, cast[ptr UncheckedArray[byte]](addr fs.sendBuf[9]), toSend)
     if n <= 0:
       if fs.onError != nil: fs.onError("Read error at " & $fs.offset)
       closeFile(fs.fd); fs.fd = -1; return

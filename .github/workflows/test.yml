@@ -6,4 +6,4 @@ jobs:
     with:
       cache: true
       nim-version: stable
-      os: '[{"os":"ubuntu-latest"},{"os":"ubuntu-24.04-arm"},{"os":"macos-15"}]'
+      os: '[{"os":"ubuntu-latest"},{"os":"ubuntu-24.04-arm"},{"os":"macos-15"},{"os":"windows-latest"},{"os":"windows-11-arm"}]'

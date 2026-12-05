@@ -1,4 +1,4 @@
-## tests/bench_zmtp.nim — Benchmarks for ZMTP 3.0 socket patterns.
+## bench/bench_zmtp.nim — Benchmarks for ZMTP 3.0 socket patterns.
 ##
 ## Measures latency and throughput for PAIR, PUB/SUB, REQ/REP, PUSH/PULL
 ## over the ZMTP wire protocol on localhost TCP / Unix sockets.
@@ -14,7 +14,7 @@
 ## 131MB burst blocks the same-loop receiver from draining, grows the sender's
 ## buffer past the cap, and powpow silently closes the connection mid-flood.
 ##
-## Run:  nim c -d:release -r tests/bench_zmtp.nim
+## Run:  nim c -d:release -r bench/bench_zmtp.nim
 
 import whiz/pair
 import whiz/pubsub

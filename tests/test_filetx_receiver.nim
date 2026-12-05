@@ -17,7 +17,7 @@ proc occupiedMem(): int64 =
 var nextPort = 30000
 proc allocPort: int = result = nextPort; inc nextPort
 
-const TmpDir = "/tmp/powpow_test_filetx_receiver"
+let TmpDir = getTempDir() / "powpow_test_filetx_receiver"
 
 proc writeTestFile(path: string; size: int) =
   var f = open(path, fmWrite)
