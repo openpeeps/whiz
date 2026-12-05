@@ -36,6 +36,7 @@
 - [x] CLIENT/SERVER (stream) socket pattern
 - [x] CURVE vouch (Ed25519 signature in HELLO for key continuity)
 - [x] TLS transport (TCP, POSIX) + kTLS/ALPN options
+- [x] kTLS kernel offload for TLS connections (Linux, best-effort auto)
 - [x] DTLS transport (UDP, POSIX, NULL only)
 - [ ] GSSAPI / Kerberos mechanism
 - [x] WebSocket transport (RFC 6455 + permessage-deflate/ping options)
@@ -59,6 +60,7 @@ Build with clue (`clue build examples/pair.nim -o:/tmp/ex-pair`) or plain Nim
 | `examples/curve.nim` | CURVE encrypted PAIR (X25519 + AEAD) |
 | `examples/curve_vouch.nim` | CURVE + Ed25519 vouch (key continuity) |
 | `examples/tls.nim` | PAIR over TLS + ALPN/kTLS options (POSIX, needs `openssl` CLI) |
+| `examples/ktls.nim` | PAIR over TLS with kernel-TLS offload (Linux, best-effort) |
 | `examples/dtls.nim` | PAIR over DTLS 1.2 (POSIX, needs `openssl` CLI) |
 | `examples/ws_pair.nim` | PAIR over WebSocket + deflate/ping options |
 | `examples/filetx.nim` | File transfer over a PAIR connection |
