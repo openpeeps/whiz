@@ -16,12 +16,13 @@
 ##   - `import whiz/zmtp`       — ZMTP 3.0 wire protocol primitives
 ##   - `import whiz/filetx`     — File transfer over ZMTP
 ##   - `import whiz/ws`         — WebSocket transport (all patterns over WS)
+##   - `import whiz/dtls`       - DTLS 1.2 transport (UDP, POSIX, NULL only)
 ##   - `import whiz/tls`        — TLS transport config (TCP, POSIX only)
 ##   - `import whiz/curve`      — CURVE security (X25519 + vouch)
 ##   - `import whiz/auth`       — PLAIN + ZAP auth
 ##
 ## Or import everything at once with:
-##   `import whiz/[zmtp, pair, pubsub, reqrep, pushpull, clientserver, filetx, ws, tls, curve, auth]`
+##   `import whiz/[zmtp, pair, pubsub, reqrep, pushpull, clientserver, filetx, ws, dtls, tls, curve, auth]`
 
 when isMainModule:
   echo "WhizMQ — ZMTP 3.0 message queue library"
@@ -35,6 +36,7 @@ else:
           "  import whiz/zmtp      — ZMTP 3.0 wire protocol primitives\n" &
           "  import whiz/filetx    — File transfer over ZMTP\n" &
           "  import whiz/ws        — WebSocket transport\n" &
+          "  import whiz/dtls      - DTLS 1.2 transport\n" &
           "  import whiz/tls       — TLS transport config\n" &
           "  import whiz/curve     — CURVE security + vouch\n" &
           "  import whiz/auth      — PLAIN + ZAP auth\n")

@@ -350,6 +350,7 @@ proc `bind`*(pull: PullSocket; address: string; port: int = 0;
       if zc.peerSocketType != "PUSH":
         discard zc.sendCommand("ERROR", "Invalid socket type: " & zc.peerSocketType)
         zc.close()
+        ps.conns.keepItIf(it != zc)
         return
 
     zc.onMessage = proc(zc: ZmtpConnection; data: openArray[byte]) =

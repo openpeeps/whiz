@@ -249,6 +249,7 @@ proc wireClientHandlers(cli: ClientSocket; zc: ZmtpConnection) =
     if zc.peerSocketType != "SERVER":
       discard zc.sendCommand("ERROR", "Invalid socket type: " & zc.peerSocketType)
       zc.close()
+      cli.conn = nil
   zc.onMultipart = proc(zc: ZmtpConnection; frames: seq[seq[byte]]) =
     if frames.len == 1 and cli.onReply != nil:
       cli.onReply(frames[0])

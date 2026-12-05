@@ -84,10 +84,12 @@ type
     mechDecrypt*: proc(zc: ZmtpConnection; data: var seq[byte]): bool {.closure.}
     mechDestroy*: proc(zc: ZmtpConnection) {.closure.}
     mechData*:     RootRef  # mechanism-specific state
-    # Non-nil when ZMTP frames are tunnelled through another transport (e.g. WebSocket).
+    # Non-nil when ZMTP frames are tunnelled through another transport
+    # (e.g. WebSocket, DTLS).
     # Called with raw ZMTP frame bytes (header + body) to send through the tunnel.
     # The view borrows a per-connection scratch buffer: copy it if you must
-    # retain bytes past the call (the default WS bridge copies synchronously).
+    # retain bytes past the call (the WS bridge copies synchronously;
+    # powpow DTLS send copies into OpenSSL before returning).
     sendOverride*: proc(zc: ZmtpConnection; data: openArray[byte]): int {.closure.}
     # Reusable scratch for the sendOverride framing path (buffalo pool:
     # grows once, then stays flat — no per-frame seq allocation).
@@ -121,8 +123,9 @@ proc sendFrame*(zc: ZmtpConnection; flags: byte; body: openArray[byte]): int =
   ## Send a ZMTP frame. When mechEncrypt is nil the body is referenced
   ## directly (zero-copy through the framing layer). When encryption is
   ## active the body is copied, encrypted in-place, and the ciphertext is sent.
-  if zc.conn == nil: return -1
   if zc.sendOverride != nil:
+    # Tunnel path (WebSocket, DTLS, ...): works without a TCP connection,
+    # so it runs before the nil-conn guard below.
     # Scratch-reused framing: header + body are blitted into the
     # per-connection pool (no per-frame seq alloc). The view is only valid
     # for the call — sendOverride must copy synchronously (the WS bridge
@@ -145,6 +148,7 @@ proc sendFrame*(zc: ZmtpConnection; flags: byte; body: openArray[byte]): int =
     if body.len > 0:
       copyMem(addr base[hdrLen], unsafeAddr body[0], body.len)
     return zc.sendOverride(zc, zc.sendScratch.toOpenArray())
+  if zc.conn == nil: return -1
   if zc.mechEncrypt != nil:
     var payload = @body
     if not zc.mechEncrypt(zc, payload): return -1
@@ -245,13 +249,15 @@ template applyConnOpts*(ps, zc) =
   ## Applies socket-level connection options to a freshly set-up
   ## ZmtpConnection: write batching (`setBatching`) and kernel socket
   ## buffer hints (`setSendBufferSize`/`setRecvBufferSize`). No-op unless
-  ## the socket enabled them.
-  if ps.batchWrites:
-    zc.conn.setBatching(true)
-  if ps.sndBufSize > 0:
-    zc.conn.setSendBufferSize(ps.sndBufSize)
-  if ps.rcvBufSize > 0:
-    zc.conn.setRecvBufferSize(ps.rcvBufSize)
+  ## the socket enabled them, and no-op for tunnelled connections
+  ## (DTLS, ...) which carry no TCP connection.
+  if zc.conn != nil:
+    if ps.batchWrites:
+      zc.conn.setBatching(true)
+    if ps.sndBufSize > 0:
+      zc.conn.setSendBufferSize(ps.sndBufSize)
+    if ps.rcvBufSize > 0:
+      zc.conn.setRecvBufferSize(ps.rcvBufSize)
 
 proc sendMultipart*(zc: ZmtpConnection; frames: openArray[seq[byte]]): bool {.discardable.} =
   ## Sends a multipart message. Every frame but the last carries ZmtpMore.
@@ -593,13 +599,13 @@ proc pendingBytes*(zc: ZmtpConnection): int =
   zc.conn.pendingBytes()
 
 proc sendScratchCap*(zc: ZmtpConnection): int =
-  ## Capacity of the per-connection WS-framing scratch pool (bytes).
+  ## Capacity of the per-connection tunnel-framing scratch pool (bytes).
   ## Grows once to the largest frame tunneled, then stays flat.
   if zc == nil: return 0
   zc.sendScratch.cap()
 
 proc sendScratchLen*(zc: ZmtpConnection): int =
-  ## Used length of the per-connection WS-framing scratch pool.
+  ## Used length of the per-connection tunnel-framing scratch pool.
   if zc == nil: return 0
   zc.sendScratch.len
 
@@ -620,3 +626,10 @@ proc initZmtpConnection*(conn: Connection; asServer: bool; mechanism: string = "
   )
   if not skipGreeting:
     discard result.conn.send(buildGreeting(asServer, mechanism))
+
+proc initTunnelConnection*(asServer: bool; mechanism: string = "NULL"): ZmtpConnection =
+  ## Creates a ZMTP endpoint without a TCP connection for tunnelled
+  ## transports (DTLS, ...). All sends flow through `sendOverride`
+  ## (set by the tunnel bridge); the greeting is not sent here but
+  ## through the tunnel once it is ready (e.g. after the DTLS handshake).
+  initZmtpConnection(nil, asServer, mechanism, skipGreeting = true)

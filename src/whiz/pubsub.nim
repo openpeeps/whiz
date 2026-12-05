@@ -247,6 +247,7 @@ proc `bind`*(pub: PubSocket; address: string; port: int = 0;
       if zc.peerSocketType != "SUB":
         discard zc.sendCommand("ERROR", "Invalid socket type: " & zc.peerSocketType)
         zc.close()
+        ps.subs.keepItIf(it != sub)
 
     zc.onSubscribe = proc(zc: ZmtpConnection; topic: openArray[byte]) =
       let s = newString(topic.len)
@@ -384,6 +385,7 @@ proc connect*(sub: SubSocket; address: string; port: int = 0;
       if zc.peerSocketType != "PUB":
         discard zc.sendCommand("ERROR", "Invalid socket type: " & zc.peerSocketType)
         zc.close()
+        sub.pubConns.keepItIf(it != zc)
         return
       for s in sub.subscriptions:
         var frame = newSeq[byte](1 + s.len)

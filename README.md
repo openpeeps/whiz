@@ -19,7 +19,7 @@
   - NULL: no authentication (plaintext)
   - PLAIN: username/password authentication with ZAP callback
   - CURVE: X25519 + XChaCha20-Poly1305 AEAD encryption and mutual authentication
-- **Transport** TCP (with optional TLS on POSIX), IPC (Unix domain sockets), and WebSocket (RFC 6455)
+- **Transport** TCP (with optional TLS on POSIX), IPC (Unix domain sockets), WebSocket (RFC 6455), and DTLS 1.2 over UDP (POSIX, NULL only)
 - **Built on [PowPow](https://github.com/openpeeps/powpow)** event notification library in Nim
 
 > [!NOTE]
@@ -36,10 +36,10 @@
 - [x] CLIENT/SERVER (stream) socket pattern
 - [x] CURVE vouch (Ed25519 signature in HELLO for key continuity)
 - [x] TLS transport (TCP, POSIX) + kTLS/ALPN options
-- [ ] DTLS transport
+- [x] DTLS transport (UDP, POSIX, NULL only)
 - [ ] GSSAPI / Kerberos mechanism
 - [x] WebSocket transport (RFC 6455 + permessage-deflate/ping options)
-- [ ] Formal ZMTP conformance tests
+- [x] Formal ZMTP conformance tests (`tests/test_conformance.nim`)
 - [x] Performance benchmarks vs ØMQ (see below)
 
 
@@ -59,6 +59,7 @@ Build with clue (`clue build examples/pair.nim -o:/tmp/ex-pair`) or plain Nim
 | `examples/curve.nim` | CURVE encrypted PAIR (X25519 + AEAD) |
 | `examples/curve_vouch.nim` | CURVE + Ed25519 vouch (key continuity) |
 | `examples/tls.nim` | PAIR over TLS + ALPN/kTLS options (POSIX, needs `openssl` CLI) |
+| `examples/dtls.nim` | PAIR over DTLS 1.2 (POSIX, needs `openssl` CLI) |
 | `examples/ws_pair.nim` | PAIR over WebSocket + deflate/ping options |
 | `examples/filetx.nim` | File transfer over a PAIR connection |
 

@@ -195,6 +195,7 @@ proc connect*(req: ReqSocket; address: string; port: int = 0;
       if zc.peerSocketType != "REP":
         discard zc.sendCommand("ERROR", "Invalid socket type: " & zc.peerSocketType)
         zc.close()
+        ps.conn = nil
         return
 
     zc.onMessage = proc(zc: ZmtpConnection; data: openArray[byte]) =
@@ -301,6 +302,7 @@ proc `bind`*(rep: RepSocket; address: string; port: int = 0;
       if zc.peerSocketType != "REQ":
         discard zc.sendCommand("ERROR", "Invalid socket type: " & zc.peerSocketType)
         zc.close()
+        ps.conn = nil
         return
       if ps.server != nil:
         ps.server.close()

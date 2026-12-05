@@ -157,6 +157,8 @@ proc `bind`*(s: WsPairSocket; address: string; port: int;
       if zc.peerSocketType != "PAIR":
         discard zc.sendCommand("ERROR", "Invalid socket type: " & zc.peerSocketType)
         zc.close()
+        s.zc = nil
+        s.ws = nil
     zc.onMessage = proc(zc: ZmtpConnection; data: openArray[byte]) =
       if s.onMessage != nil: s.onMessage(data)
     zc.onClose = proc(zc: ZmtpConnection) =
@@ -186,6 +188,8 @@ proc connect*(s: WsPairSocket; address: string; port: int; path: string = "/";
         if zc.peerSocketType != "PAIR":
           discard zc.sendCommand("ERROR", "Invalid socket type: " & zc.peerSocketType)
           zc.close()
+          self.zc = nil
+          self.ws = nil
       zc.onMessage = proc(zc: ZmtpConnection; data: openArray[byte]) {.closure.} =
         if self.onMessage != nil: self.onMessage(data)
       zc.onClose = proc(zc: ZmtpConnection) {.closure.} =
@@ -301,6 +305,7 @@ proc `bind`*(s: WsPubSocket; address: string; port: int;
       if zc.peerSocketType != "SUB":
         discard zc.sendCommand("ERROR", "Invalid socket type: " & zc.peerSocketType)
         zc.close()
+        s.subs.keepItIf(it != sub)
     zc.onSubscribe = proc(zc: ZmtpConnection; topic: openArray[byte]) =
       let topicStr = newString(topic.len)
       if topic.len > 0:
@@ -423,6 +428,14 @@ proc connect*(s: WsSubSocket; address: string; port: int; path: string = "/";
         if zc.peerSocketType != "PUB":
           discard zc.sendCommand("ERROR", "Invalid socket type: " & zc.peerSocketType)
           zc.close()
+          var idx = -1
+          for i in 0 ..< self.zcs.len:
+            if self.zcs[i] == zc:
+              idx = i
+              break
+          if idx >= 0:
+            self.zcs.delete(idx)
+            if idx < self.ws.len: self.ws.delete(idx)
           return
         for topic in self.subscriptions:
           var frame = newSeq[byte](1 + topic.len)
@@ -541,6 +554,8 @@ proc connect*(s: WsReqSocket; address: string; port: int; path: string = "/";
         if zc.peerSocketType != "REP":
           discard zc.sendCommand("ERROR", "Invalid socket type: " & zc.peerSocketType)
           zc.close()
+          self.zc = nil
+          self.ws = nil
       zc.onMessage = proc(zc: ZmtpConnection; data: openArray[byte]) {.closure.} =
         self.waiting = false
         if self.onReply != nil:
@@ -654,6 +669,8 @@ proc `bind`*(s: WsRepSocket; address: string; port: int;
       if zc.peerSocketType != "REQ":
         discard zc.sendCommand("ERROR", "Invalid socket type: " & zc.peerSocketType)
         zc.close()
+        s.zc = nil
+        s.ws = nil
         return
     zc.onMessage = proc(zc: ZmtpConnection; data: openArray[byte]) =
       if not s.hasRequest:
@@ -961,6 +978,15 @@ proc connect*(s: WsPullSocket; address: string; port: int; path: string = "/";
         if zc.peerSocketType != "PUSH":
           discard zc.sendCommand("ERROR", "Invalid socket type: " & zc.peerSocketType)
           zc.close()
+          closed = true
+          var idx = -1
+          for i in 0 ..< self.zcs.len:
+            if self.zcs[i] == zc:
+              idx = i
+              break
+          if idx >= 0:
+            self.zcs.delete(idx)
+            if idx < self.ws.len: self.ws.delete(idx)
       zc.onMessage = proc(zc: ZmtpConnection; data: openArray[byte]) {.closure.} =
         if self.onMessage != nil:
           self.onMessage(data)
