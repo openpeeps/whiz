@@ -354,7 +354,7 @@ proc `bind`*(rep: RepSocket; address: string; port: int = 0;
 # ── Async API ─────────────────────────────────────────────────────────────────
 
 proc recvRequestAsync*(rep: RepSocket; timeoutMs: int = -1): Future[string] =
-  let fut = newFuture[string]()
+  let fut = newTrackedFuture[string](rep.loop)
   rep.pendingRequest.add(fut)
   let tid = armTimeoutFor[string](rep.loop, fut, timeoutMs)
   cancelTimeoutFor[string](rep.loop, tid, fut)
@@ -371,7 +371,7 @@ proc recvReplyAsync*(req: ReqSocket; timeoutMs: int = -1): Future[string] =
     let f = newFuture[string]()
     f.fail(newException(ValueError, "concurrent recvReplyAsync not supported"))
     return f
-  let fut = newFuture[string]()
+  let fut = newTrackedFuture[string](req.loop)
   req.pendingReply = fut
   let tid = armTimeoutFor[string](req.loop, fut, timeoutMs)
   cancelTimeoutFor[string](req.loop, tid, fut)

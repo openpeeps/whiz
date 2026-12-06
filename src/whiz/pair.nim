@@ -294,7 +294,7 @@ proc recvAsync*(pair: PairSocket; timeoutMs: int = -1): Future[string] =
   ## Awaitable receive of the next PAIR message. Coexists with `onMessage`;
   ## the payload is copied to an owned string before the future completes.
   ## Fails with TimeoutError on timeout, IOError on close or loop stop.
-  let fut = newFuture[string]()
+  let fut = newTrackedFuture[string](pair.loop)
   pair.pendingRecv.add(fut)
   let tid = armTimeoutFor[string](pair.loop, fut, timeoutMs)
   cancelTimeoutFor[string](pair.loop, tid, fut)

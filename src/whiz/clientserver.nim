@@ -534,7 +534,7 @@ proc connect*(srv: ServerSocket; address: string; port: int = 0;
 proc recvAsync*(cli: ClientSocket; timeoutMs: int = -1): Future[string] =
   ## Awaitable receive of the next single-frame reply. Coexists with
   ## `onReply`; the payload is copied to an owned string before completion.
-  let fut = newFuture[string]()
+  let fut = newTrackedFuture[string](cli.loop)
   cli.pendingReply.add(fut)
   let tid = armTimeoutFor[string](cli.loop, fut, timeoutMs)
   cancelTimeoutFor[string](cli.loop, tid, fut)
@@ -545,7 +545,7 @@ proc recvMultipartAsync*(cli: ClientSocket;
     timeoutMs: int = -1): Future[seq[string]] =
   ## Awaitable receive of the next multipart reply. Frames are copied to
   ## owned strings before the future completes.
-  let fut = newFuture[seq[string]]()
+  let fut = newTrackedFuture[seq[string]](cli.loop)
   cli.pendingReplyMultipart.add(fut)
   let tid = armTimeoutFor[seq[string]](cli.loop, fut, timeoutMs)
   cancelTimeoutFor[seq[string]](cli.loop, tid, fut)
@@ -570,7 +570,7 @@ proc requestAsync*(cli: ClientSocket; data: string;
 proc recvAsync*(srv: ServerSocket;
     timeoutMs: int = -1): Future[tuple[client: ServerClient, data: string]] =
   ## Awaitable receive of the next single-frame request with its sender.
-  let fut = newFuture[tuple[client: ServerClient, data: string]]()
+  let fut = newTrackedFuture[tuple[client: ServerClient, data: string]](srv.loop)
   srv.pendingRequest.add(fut)
   let tid = armTimeoutFor[tuple[client: ServerClient, data: string]](
     srv.loop, fut, timeoutMs)
@@ -581,7 +581,7 @@ proc recvAsync*(srv: ServerSocket;
 proc recvMultipartAsync*(srv: ServerSocket; timeoutMs: int = -1):
     Future[tuple[client: ServerClient, frames: seq[string]]] =
   ## Awaitable receive of the next multipart request with its sender.
-  let fut = newFuture[tuple[client: ServerClient, frames: seq[string]]]()
+  let fut = newTrackedFuture[tuple[client: ServerClient, frames: seq[string]]](srv.loop)
   srv.pendingRequestMultipart.add(fut)
   let tid = armTimeoutFor[tuple[client: ServerClient, frames: seq[string]]](
     srv.loop, fut, timeoutMs)

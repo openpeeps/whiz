@@ -158,16 +158,16 @@ whole burst. Smaller N than the sync suite (1000 lockstep, 2000 floods,
 
 | benchmark | n | size | total(μs) | throughput/s | min(μs) | p50(μs) | p75(μs) | p90(μs) | p99(μs) | avg(μs) | σ(μs) |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| async_pair_latency | 1000 | 1 | 2095729 | 477 | 1127.7 | 2094.3 | 2104.0 | 2119.4 | 2186.1 | 2095.6 | 39.6 |
-| async_pair_throughput | 2000 | 512 | 8930 | 223960 | 0.0 | 0.1 | 0.1 | 0.1 | 0.1 | 1.4 | 61.5 |
-| async_pair_throughput_batch | 10000 | 512 | 21432 | 466581 | 0.0 | 0.0 | 0.1 | 1.2 | 3.5 | 0.9 | 40.3 |
-| async_reqrep | 1000 | 128 | 2107359 | 474 | 1118.5 | 2099.6 | 2114.3 | 2142.6 | 2254.2 | 2107.2 | 52.7 |
-| async_pushpull_1worker | 2000 | 128 | 5955 | 335850 | 0.0 | 0.1 | 0.1 | 0.1 | 0.1 | 1.5 | 62.5 |
-| async_pubsub_1sub | 2000 | 512 | 8503 | 235196 | 0.0 | 0.1 | 0.1 | 0.1 | 0.1 | 1.4 | 62.1 |
+| async_pair_latency | 1000 | 1 | 48805 | 20489 | 39.7 | 43.5 | 49.8 | 52.4 | 81.8 | 48.7 | 47.6 |
+| async_pair_throughput | 2000 | 512 | 7995 | 250132 | 0.0 | 0.1 | 0.1 | 0.1 | 0.1 | 1.0 | 40.3 |
+| async_pair_throughput_batch | 10000 | 512 | 21601 | 462920 | 0.0 | 0.0 | 0.1 | 1.2 | 3.5 | 1.0 | 41.0 |
+| async_reqrep | 1000 | 128 | 49992 | 20003 | 40.3 | 45.0 | 46.3 | 52.0 | 67.2 | 49.9 | 58.0 |
+| async_pushpull_1worker | 2000 | 128 | 4716 | 424054 | 0.0 | 0.1 | 0.1 | 0.1 | 0.1 | 0.9 | 37.4 |
+| async_pubsub_1sub | 2000 | 512 | 7683 | 260281 | 0.1 | 0.1 | 0.1 | 0.1 | 0.1 | 1.1 | 46.5 |
 
 **Takeaways:**
-- **Lockstep pays the pump quantization**: `runAsync` uses `poll(0)` + `sleepAsync(1)`, so each await waits up to ~1ms for the next pump turn. A round trip has two awaits (one per side), hence ~2.1ms vs ~27us sync (~477/s vs ~36k/s). The sync `run()` loop blocks in `poll` and wakes immediately on socket readiness.
-- **Floods scale with await granularity**: per-message awaits deliver ~220-340k/s across patterns (vs ~0.9-4.8M/s sync); awaiting one completion for a 10k burst reaches 467k/s (vs 952k/s sync for the same shape). Batch where you can: count in `onMessage` and await a single Future.
+- **The pump spins while waiters settle**: `runAsync` polls without delay as long as tracked futures keep completing, and backs off to `sleepAsync(1)` only when quiet. Lockstep therefore lands within ~2x of sync (pair 20.5k/s at ~49us vs 36k/s at ~27us; reqrep 20k/s vs 36k/s) instead of paying ~1ms per await. Idle pumps still sleep instead of burning a core.
+- **Floods scale with await granularity**: per-message awaits deliver ~250-425k/s across patterns (vs ~0.9-4.8M/s sync); awaiting one completion for a 10k burst reaches 463k/s (vs 952k/s sync for the same shape). Batch where you can: count in `onMessage` and await a single Future.
 - Rendezvous caution (found while writing these benches): async recv is not buffered. A message that arrives with no waiter pending goes only to `onMessage` and is lost to awaiters. Pre-register waiters before bursting, or keep a continuous recv loop pending.
 
 ### vs ØMQ (C libzmq 5.2.5 via pkg/zmq)

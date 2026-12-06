@@ -467,7 +467,7 @@ proc recvAsync*(sub: SubSocket; timeoutMs: int = -1): Future[SubMessage] =
   ## the payload is copied to an owned string before the future completes.
   ## Topic equals data (pub/sub carries a single frame); use prefix matching
   ## on `topic`/`data` for filtering.
-  let fut = newFuture[SubMessage]()
+  let fut = newTrackedFuture[SubMessage](sub.loop)
   sub.pendingRecv.add(fut)
   let tid = armTimeoutFor[SubMessage](sub.loop, fut, timeoutMs)
   cancelTimeoutFor[SubMessage](sub.loop, tid, fut)

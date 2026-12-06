@@ -221,7 +221,7 @@ proc recvAsync*(s: DishSocket; timeoutMs = -1): Future[DishMessage] =
   ## Awaitable receive of the next DISH message. Coexists with `onMessage`;
   ## group and payload are copied to owned strings before the future completes.
   ## Fails with WhizTimeoutError on timeout, IOError on close or loop stop.
-  let fut = newFuture[DishMessage]()
+  let fut = newTrackedFuture[DishMessage](s.loop)
   s.pendingRecv.add(fut)
   let tid = armTimeoutFor[DishMessage](s.loop, fut, timeoutMs)
   cancelTimeoutFor[DishMessage](s.loop, tid, fut)

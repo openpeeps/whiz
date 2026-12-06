@@ -459,7 +459,7 @@ proc recvAsync*(pull: PullSocket; timeoutMs: int = -1): Future[string] =
   ## Awaitable receive of the next PULL message. Coexists with `onMessage`;
   ## the payload is copied to an owned string before the future completes.
   ## Fails with TimeoutError on timeout, IOError on close or loop stop.
-  let fut = newFuture[string]()
+  let fut = newTrackedFuture[string](pull.loop)
   pull.pendingRecv.add(fut)
   let tid = armTimeoutFor[string](pull.loop, fut, timeoutMs)
   cancelTimeoutFor[string](pull.loop, tid, fut)

@@ -6,14 +6,14 @@
 ## are nonblocking even in async code) and await each receive, so the
 ## per-message Future cost is included in the totals.
 ##
-## Cooperative pump note: `runAsync` uses `poll(0)` + `sleepAsync(1)`, so
-## each await can wait up to ~1ms for the next pump turn. Lockstep and
-## per-message awaits therefore cost more than the blocking sync `run()`
-## loop, which wakes immediately in `poll`. Batch consumers that await a
-## single completion for N messages close most of the gap; per-message
-## awaits pay the quantization on every message. N is smaller than the
-## sync suite (1000 lockstep, 2000 floods) to keep runtimes reasonable;
-## throughput/s normalizes across N.
+## Cooperative pump note: `runAsync` spins without delay while tracked
+## waiters are settling and backs off to `sleepAsync(1)` when quiet, so
+## busy phases skip the 1ms cooperative quantization while an idle pump
+## does not burn a core. Lockstep benches land within ~2x of the sync
+## loop; the remainder is dispatcher turns plus per-await Future and
+## timer churn. N is smaller than the sync suite (1000 lockstep,
+## 2000 floods) to keep runtimes reasonable; throughput/s normalizes
+## across N.
 ##
 ## Run: nim c -d:release -r bench/bench_async.nim
 

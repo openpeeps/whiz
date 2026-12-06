@@ -1055,7 +1055,7 @@ proc connect*(s: WsPullSocket; address: string; port: int; path: string = "/";
 proc recvAsync*(s: WsPairSocket; timeoutMs: int = -1): Future[string] =
   ## Awaitable receive of the next WS PAIR message. Coexists with `onMessage`;
   ## the payload is copied to an owned string before the future completes.
-  let fut = newFuture[string]()
+  let fut = newTrackedFuture[string](s.loop)
   s.pendingRecv.add(fut)
   let tid = armTimeoutFor[string](s.loop, fut, timeoutMs)
   cancelTimeoutFor[string](s.loop, tid, fut)
@@ -1093,7 +1093,7 @@ proc recvAsync*(s: WsSubSocket; timeoutMs: int = -1): Future[SubMessage] =
   ## the payload is copied to an owned string before the future completes.
   ## Topic equals data (WS pub/sub carries a single frame); use prefix
   ## matching on `topic`/`data` for filtering.
-  let fut = newFuture[SubMessage]()
+  let fut = newTrackedFuture[SubMessage](s.loop)
   s.pendingRecv.add(fut)
   let tid = armTimeoutFor[SubMessage](s.loop, fut, timeoutMs)
   cancelTimeoutFor[SubMessage](s.loop, tid, fut)
@@ -1111,7 +1111,7 @@ proc recvReplyAsync*(s: WsReqSocket; timeoutMs: int = -1): Future[string] =
     let f = newFuture[string]()
     f.fail(newException(ValueError, "concurrent recvReplyAsync not supported"))
     return f
-  let fut = newFuture[string]()
+  let fut = newTrackedFuture[string](s.loop)
   s.pendingReply = fut
   let tid = armTimeoutFor[string](s.loop, fut, timeoutMs)
   cancelTimeoutFor[string](s.loop, tid, fut)
@@ -1140,7 +1140,7 @@ proc runAsync*(s: WsReqSocket): Future[void] {.async.} =
 proc recvRequestAsync*(s: WsRepSocket; timeoutMs: int = -1): Future[string] =
   ## Awaitable receive of the next WS REP request. Coexists with `onRequest`;
   ## the payload is copied to an owned string before the future completes.
-  let fut = newFuture[string]()
+  let fut = newTrackedFuture[string](s.loop)
   s.pendingRequest.add(fut)
   let tid = armTimeoutFor[string](s.loop, fut, timeoutMs)
   cancelTimeoutFor[string](s.loop, tid, fut)
@@ -1176,7 +1176,7 @@ proc runAsync*(s: WsPushSocket): Future[void] {.async.} =
 proc recvAsync*(s: WsPullSocket; timeoutMs: int = -1): Future[string] =
   ## Awaitable receive of the next WS PULL message. Coexists with `onMessage`;
   ## the payload is copied to an owned string before the future completes.
-  let fut = newFuture[string]()
+  let fut = newTrackedFuture[string](s.loop)
   s.pendingRecv.add(fut)
   let tid = armTimeoutFor[string](s.loop, fut, timeoutMs)
   cancelTimeoutFor[string](s.loop, tid, fut)

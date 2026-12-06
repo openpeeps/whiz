@@ -990,7 +990,7 @@ proc connect*(s: DtlsPullSocket; address: string; port: int) =
 proc recvAsync*(s: DtlsPairSocket; timeoutMs: int = -1): Future[string] =
   ## Awaitable receive of the next DTLS PAIR message. Coexists with `onMessage`;
   ## the payload is copied to an owned string before the future completes.
-  let fut = newFuture[string]()
+  let fut = newTrackedFuture[string](s.loop)
   s.pendingRecv.add(fut)
   let tid = armTimeoutFor[string](s.loop, fut, timeoutMs)
   cancelTimeoutFor[string](s.loop, tid, fut)
@@ -1011,7 +1011,7 @@ proc recvAsync*(s: DtlsSubSocket; timeoutMs: int = -1): Future[DtlsSubMessage] =
   ## Awaitable receive of the next DTLS SUB message. Coexists with `onMessage`;
   ## the payload is copied to an owned string before the future completes.
   ## Topic equals data (single frame); use prefix matching for filtering.
-  let fut = newFuture[DtlsSubMessage]()
+  let fut = newTrackedFuture[DtlsSubMessage](s.loop)
   s.pendingRecv.add(fut)
   let tid = armTimeoutFor[DtlsSubMessage](s.loop, fut, timeoutMs)
   cancelTimeoutFor[DtlsSubMessage](s.loop, tid, fut)
@@ -1043,7 +1043,7 @@ proc recvReplyAsync*(s: DtlsReqSocket; timeoutMs: int = -1): Future[string] =
     let f = newFuture[string]()
     f.fail(newException(ValueError, "concurrent recvReplyAsync not supported"))
     return f
-  let fut = newFuture[string]()
+  let fut = newTrackedFuture[string](s.loop)
   s.pendingReply = fut
   let tid = armTimeoutFor[string](s.loop, fut, timeoutMs)
   cancelTimeoutFor[string](s.loop, tid, fut)
@@ -1068,7 +1068,7 @@ proc runAsync*(s: DtlsReqSocket): Future[void] {.async.} =
   await runLoopAsync(s.loop)
 
 proc recvRequestAsync*(s: DtlsRepSocket; timeoutMs: int = -1): Future[string] =
-  let fut = newFuture[string]()
+  let fut = newTrackedFuture[string](s.loop)
   s.pendingRequest.add(fut)
   let tid = armTimeoutFor[string](s.loop, fut, timeoutMs)
   cancelTimeoutFor[string](s.loop, tid, fut)
@@ -1097,7 +1097,7 @@ proc runAsync*(s: DtlsPushSocket): Future[void] {.async.} =
 proc recvAsync*(s: DtlsPullSocket; timeoutMs: int = -1): Future[string] =
   ## Awaitable receive of the next DTLS PULL message. Coexists with `onMessage`;
   ## the payload is copied to an owned string before the future completes.
-  let fut = newFuture[string]()
+  let fut = newTrackedFuture[string](s.loop)
   s.pendingRecv.add(fut)
   let tid = armTimeoutFor[string](s.loop, fut, timeoutMs)
   cancelTimeoutFor[string](s.loop, tid, fut)
