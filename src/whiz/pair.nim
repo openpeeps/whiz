@@ -8,11 +8,12 @@
 
 import powpow/[loop, types, net/tcp]
 import ./zmtp
+import ./asyncutil
 import ./auth
 import ./curve
 import ./tls
 
-export loop, types, tcp, zmtp, auth, curve, tls
+export loop, types, tcp, zmtp, auth, curve, tls, asyncutil
 
 type
   PairSocket* = ref object
@@ -24,6 +25,7 @@ type
     conn*:       ZmtpConnection
     onMessage*: proc(data: openArray[byte]) {.closure.}
     onClose*:   proc() {.closure.}
+    pendingRecv: seq[Future[string]]
     authMech:   string
     authPubKey, authSecKey, authSrvKey: array[32, uint8]
     authUser, authPass: string
@@ -161,7 +163,7 @@ proc pauseTimer*(s: PairSocket; id: TimerId) {.inline.} =
   s.loop.pauseTimer(id)
 proc resumeTimer*(s: PairSocket; id: TimerId) {.inline.} =
   s.loop.resumeTimer(id)
-proc deferCall*(s: PairSocket; cb: Callback) {.inline.} =
+proc deferCall*(s: PairSocket; cb: types.Callback) {.inline.} =
   s.loop.deferCall(cb)
 
 proc send*(pair: PairSocket; data: string): bool {.discardable.} =
@@ -173,6 +175,7 @@ proc send*(pair: PairSocket; data: string): bool {.discardable.} =
   false
 
 proc close*(pair: PairSocket) =
+  failPendingWith[string](pair.pendingRecv, "socket closed while awaiting message")
   if pair.conn != nil:
     pair.conn.close()
     if pair.onClose != nil: pair.onClose()
@@ -209,6 +212,8 @@ proc `bind`*(pair: PairSocket; address: string; port: int = 0;
         return
 
     zc.onMessage = proc(zc: ZmtpConnection; data: openArray[byte]) =
+      if ps.pendingRecv.len > 0:
+        completePendingWith[string](ps.pendingRecv, copyBytesToString(data))
       if ps.onMessage != nil:
         ps.onMessage(data)
 
@@ -255,6 +260,8 @@ proc connect*(pair: PairSocket; address: string; port: int = 0;
         return
 
     zc.onMessage = proc(zc: ZmtpConnection; data: openArray[byte]) =
+      if ps.pendingRecv.len > 0:
+        completePendingWith[string](ps.pendingRecv, copyBytesToString(data))
       if ps.onMessage != nil:
         ps.onMessage(data)
 
@@ -280,3 +287,26 @@ proc connect*(pair: PairSocket; address: string; port: int = 0;
       pair.loop.connectUnix(address, setupConn, feedData, onClose)
     else:
       raise newException(NetError, "Unix sockets not supported on Windows")
+
+# ── Async API ─────────────────────────────────────────────────────────────────
+
+proc recvAsync*(pair: PairSocket; timeoutMs: int = -1): Future[string] =
+  ## Awaitable receive of the next PAIR message. Coexists with `onMessage`;
+  ## the payload is copied to an owned string before the future completes.
+  ## Fails with TimeoutError on timeout, IOError on close or loop stop.
+  let fut = newFuture[string]()
+  pair.pendingRecv.add(fut)
+  let tid = armTimeoutFor[string](pair.loop, fut, timeoutMs)
+  cancelTimeoutFor[string](pair.loop, tid, fut)
+  ensurePump[string](pair.loop, fut)
+  fut
+
+proc sendAsync*(pair: PairSocket; data: string): Future[bool] =
+  ## Async wrapper over the nonblocking `send` for composition in async code.
+  let fut = newFuture[bool]()
+  fut.complete(pair.send(data))
+  fut
+
+proc runAsync*(pair: PairSocket): Future[void] {.async.} =
+  ## Drives the socket loop cooperatively with asyncdispatch until `stop`.
+  await runLoopAsync(pair.loop)

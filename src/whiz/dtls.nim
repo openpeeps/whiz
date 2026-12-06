@@ -22,8 +22,9 @@ import std/[sequtils, strutils]
 import powpow/[loop, types]
 import powpow/net/dtls
 import ./zmtp
+import ./asyncutil
 
-export loop, types, dtls, zmtp
+export loop, types, dtls, zmtp, asyncutil
 
 when defined(windows):
   ## powpow exposes only the DTLS context constructors on Windows; the
@@ -84,6 +85,9 @@ proc findPeer(peers: seq[DtlsPeer]; sess: DtlsSession): int =
     if peers[i].sess == sess: return i
   -1
 
+type
+  DtlsSubMessage* = tuple[topic: string, data: string]
+
 # ── DtlsPairSocket ──────────────────────────────────────────────────────────
 
 type
@@ -95,6 +99,7 @@ type
     zc*: ZmtpConnection
     onMessage*: proc(data: openArray[byte]) {.closure.}
     onClose*: proc() {.closure.}
+    pendingRecv: seq[Future[string]]
     dtlsCertFile, dtlsKeyFile: string
     dtlsVerifyPeer: bool
 
@@ -120,7 +125,7 @@ proc pauseTimer*(s: DtlsPairSocket; id: TimerId) {.inline.} =
   s.loop.pauseTimer(id)
 proc resumeTimer*(s: DtlsPairSocket; id: TimerId) {.inline.} =
   s.loop.resumeTimer(id)
-proc deferCall*(s: DtlsPairSocket; cb: Callback) {.inline.} =
+proc deferCall*(s: DtlsPairSocket; cb: types.Callback) {.inline.} =
   s.loop.deferCall(cb)
 
 proc setDtlsServer*(s: DtlsPairSocket; certFile, keyFile: string) =
@@ -156,6 +161,7 @@ proc sendScratchLen*(s: DtlsPairSocket): int =
   else: 0
 
 proc close*(s: DtlsPairSocket) =
+  failPendingWith[string](s.pendingRecv, "socket closed while awaiting message")
   if s.peer != nil:
     let peer = s.peer
     s.peer = nil
@@ -180,6 +186,8 @@ proc wireDtlsPairPeer(s: DtlsPairSocket; peer: DtlsPeer) =
       zc.close()
       peer.sess.close()
   peer.zc.onMessage = proc(zc: ZmtpConnection; data: openArray[byte]) =
+    if self.pendingRecv.len > 0:
+      completePendingWith[string](self.pendingRecv, copyBytesToString(data))
     if self.onMessage != nil: self.onMessage(data)
 
 proc dropDtlsPairPeer(s: DtlsPairSocket; sess: DtlsSession) =
@@ -256,6 +264,7 @@ type
     subscriptions: seq[string]
     onMessage*: proc(topic: openArray[byte]; data: openArray[byte]) {.closure.}
     onClose*: proc() {.closure.}
+    pendingRecv: seq[Future[DtlsSubMessage]]
     dtlsVerifyPeer: bool
 
 proc newDtlsPubSocket*(loop: Loop): DtlsPubSocket =
@@ -304,9 +313,9 @@ proc resumeTimer*(s: DtlsPubSocket; id: TimerId) {.inline.} =
   s.loop.resumeTimer(id)
 proc resumeTimer*(s: DtlsSubSocket; id: TimerId) {.inline.} =
   s.loop.resumeTimer(id)
-proc deferCall*(s: DtlsPubSocket; cb: Callback) {.inline.} =
+proc deferCall*(s: DtlsPubSocket; cb: types.Callback) {.inline.} =
   s.loop.deferCall(cb)
-proc deferCall*(s: DtlsSubSocket; cb: Callback) {.inline.} =
+proc deferCall*(s: DtlsSubSocket; cb: types.Callback) {.inline.} =
   s.loop.deferCall(cb)
 
 proc setDtlsServer*(s: DtlsPubSocket; certFile, keyFile: string) =
@@ -341,6 +350,7 @@ proc close*(s: DtlsPubSocket) =
     s.loop.close()
 
 proc close*(s: DtlsSubSocket) =
+  failPendingWith[DtlsSubMessage](s.pendingRecv, "socket closed while awaiting message")
   let peers = s.peers
   s.peers.setLen(0)
   for peer in peers:
@@ -390,6 +400,9 @@ proc wireDtlsSubPeer(s: DtlsSubSocket; peer: DtlsPeer) =
         copyMem(addr frame[1], addr topic[0], topic.len)
       discard zc.sendCommand("SUBSCRIBE", frame)
   peer.zc.onMessage = proc(zc: ZmtpConnection; data: openArray[byte]) =
+    if self.pendingRecv.len > 0:
+      let s = copyBytesToString(data)
+      completePendingWith[DtlsSubMessage](self.pendingRecv, (topic: s, data: s))
     if self.onMessage != nil:
       self.onMessage(data, data)
 
@@ -485,6 +498,7 @@ type
     waiting: bool
     onReply*: proc(data: openArray[byte]) {.closure.}
     onClose*: proc() {.closure.}
+    pendingReply: Future[string]
     dtlsVerifyPeer: bool
 
   DtlsRepSocket* = ref object
@@ -496,6 +510,7 @@ type
     hasRequest: bool
     onRequest*: proc(data: openArray[byte]) {.closure.}
     onClose*: proc() {.closure.}
+    pendingRequest: seq[Future[string]]
     dtlsCertFile, dtlsKeyFile: string
 
 proc newDtlsReqSocket*(loop: Loop): DtlsReqSocket =
@@ -542,9 +557,9 @@ proc resumeTimer*(s: DtlsReqSocket; id: TimerId) {.inline.} =
   s.loop.resumeTimer(id)
 proc resumeTimer*(s: DtlsRepSocket; id: TimerId) {.inline.} =
   s.loop.resumeTimer(id)
-proc deferCall*(s: DtlsReqSocket; cb: Callback) {.inline.} =
+proc deferCall*(s: DtlsReqSocket; cb: types.Callback) {.inline.} =
   s.loop.deferCall(cb)
-proc deferCall*(s: DtlsRepSocket; cb: Callback) {.inline.} =
+proc deferCall*(s: DtlsRepSocket; cb: types.Callback) {.inline.} =
   s.loop.deferCall(cb)
 
 proc setDtlsServer*(s: DtlsRepSocket; certFile, keyFile: string) =
@@ -586,6 +601,9 @@ proc send*(s: DtlsRepSocket; data: string): bool {.discardable.} =
   false
 
 proc close*(s: DtlsReqSocket) =
+  if s.pendingReply != nil and not s.pendingReply.finished:
+    s.pendingReply.fail(newException(WhizClosedError, "socket closed while awaiting reply"))
+  s.pendingReply = nil
   if s.peer != nil:
     let peer = s.peer
     s.peer = nil
@@ -598,6 +616,7 @@ proc close*(s: DtlsReqSocket) =
     s.loop.close()
 
 proc close*(s: DtlsRepSocket) =
+  failPendingWith[string](s.pendingRequest, "socket closed while awaiting request")
   if s.peer != nil:
     let peer = s.peer
     s.peer = nil
@@ -623,6 +642,9 @@ proc wireDtlsReqPeer(s: DtlsReqSocket; peer: DtlsPeer) =
       peer.sess.close()
   peer.zc.onMessage = proc(zc: ZmtpConnection; data: openArray[byte]) =
     self.waiting = false
+    if self.pendingReply != nil and not self.pendingReply.finished:
+      self.pendingReply.complete(copyBytesToString(data))
+      self.pendingReply = nil
     if self.onReply != nil:
       self.onReply(data)
 
@@ -633,6 +655,9 @@ proc dropDtlsReqPeer(s: DtlsReqSocket; sess: DtlsSession) =
   s.zc = nil
   if peer.zc.state != ZmtpClosed:
     peer.zc.state = ZmtpClosed
+    if s.pendingReply != nil and not s.pendingReply.finished:
+      s.pendingReply.fail(newException(WhizClosedError, "connection closed while awaiting reply"))
+      s.pendingReply = nil
     if s.onClose != nil: s.onClose()
 
 proc dropDtlsRepPeer(s: DtlsRepSocket; sess: DtlsSession) =
@@ -692,6 +717,8 @@ proc `bind`*(s: DtlsRepSocket; address: string; port: int) =
       peer.zc.onMessage = proc(zc: ZmtpConnection; data: openArray[byte]) =
         if not self.hasRequest:
           self.hasRequest = true
+          if self.pendingRequest.len > 0:
+            completePendingWith[string](self.pendingRequest, copyBytesToString(data))
           if self.onRequest != nil:
             self.onRequest(data)
       dtlsSendGreeting(peer),
@@ -722,6 +749,7 @@ type
     peers: seq[DtlsPeer]
     onMessage*: proc(data: openArray[byte]) {.closure.}
     onClose*: proc() {.closure.}
+    pendingRecv: seq[Future[string]]
     dtlsCertFile, dtlsKeyFile: string
     dtlsVerifyPeer: bool
 
@@ -773,9 +801,9 @@ proc resumeTimer*(s: DtlsPushSocket; id: TimerId) {.inline.} =
   s.loop.resumeTimer(id)
 proc resumeTimer*(s: DtlsPullSocket; id: TimerId) {.inline.} =
   s.loop.resumeTimer(id)
-proc deferCall*(s: DtlsPushSocket; cb: Callback) {.inline.} =
+proc deferCall*(s: DtlsPushSocket; cb: types.Callback) {.inline.} =
   s.loop.deferCall(cb)
-proc deferCall*(s: DtlsPullSocket; cb: Callback) {.inline.} =
+proc deferCall*(s: DtlsPullSocket; cb: types.Callback) {.inline.} =
   s.loop.deferCall(cb)
 
 proc setDtlsServer*(s: DtlsPushSocket | DtlsPullSocket; certFile, keyFile: string) =
@@ -808,6 +836,15 @@ proc send*(s: DtlsPushSocket; data: string): bool {.discardable.} =
     return peer.zc.sendMessage(data.toOpenArrayByte(0, data.high))
   false
 
+proc send*(s: DtlsPullSocket; data: string): bool {.discardable.} =
+  ## Sends to the most recently connected PUSH peer. Returns false when
+  ## nothing was sent (no peers, or that peer's DTLS session is not ready).
+  if s.peers.len == 0: return false
+  let peer = s.peers[^1]
+  if peer.zc.state == ZmtpEstablished:
+    return peer.zc.sendMessage(data.toOpenArrayByte(0, data.high))
+  false
+
 proc close*(s: DtlsPushSocket) =
   let peers = s.peers
   s.peers.setLen(0)
@@ -823,6 +860,7 @@ proc close*(s: DtlsPushSocket) =
     s.loop.close()
 
 proc close*(s: DtlsPullSocket) =
+  failPendingWith[string](s.pendingRecv, "socket closed while awaiting message")
   let peers = s.peers
   s.peers.setLen(0)
   for peer in peers:
@@ -864,6 +902,8 @@ proc wireDtlsPullPeer(s: DtlsPullSocket; peer: DtlsPeer) =
       zc.close()
       peer.sess.close()
   peer.zc.onMessage = proc(zc: ZmtpConnection; data: openArray[byte]) =
+    if self.pendingRecv.len > 0:
+      completePendingWith[string](self.pendingRecv, copyBytesToString(data))
     if self.onMessage != nil:
       self.onMessage(data)
 
@@ -944,3 +984,132 @@ proc connect*(s: DtlsPullSocket; address: string; port: int) =
       if idx >= 0 and self.peers[idx].zc.onError != nil:
         self.peers[idx].zc.onError(self.peers[idx].zc, msg))
   self.wireDtlsPullPeer(newDtlsPeer(sess, false, "PULL"))
+
+# ── Async API ─────────────────────────────────────────────────────────────────
+
+proc recvAsync*(s: DtlsPairSocket; timeoutMs: int = -1): Future[string] =
+  ## Awaitable receive of the next DTLS PAIR message. Coexists with `onMessage`;
+  ## the payload is copied to an owned string before the future completes.
+  let fut = newFuture[string]()
+  s.pendingRecv.add(fut)
+  let tid = armTimeoutFor[string](s.loop, fut, timeoutMs)
+  cancelTimeoutFor[string](s.loop, tid, fut)
+  ensurePump[string](s.loop, fut)
+  fut
+
+proc sendAsync*(s: DtlsPairSocket; data: string): Future[bool] =
+  ## Async wrapper over the nonblocking `send` for composition in async code.
+  let fut = newFuture[bool]()
+  fut.complete(s.send(data))
+  fut
+
+proc runAsync*(s: DtlsPairSocket): Future[void] {.async.} =
+  ## Drives the socket loop cooperatively with asyncdispatch until `stop`.
+  await runLoopAsync(s.loop)
+
+proc recvAsync*(s: DtlsSubSocket; timeoutMs: int = -1): Future[DtlsSubMessage] =
+  ## Awaitable receive of the next DTLS SUB message. Coexists with `onMessage`;
+  ## the payload is copied to an owned string before the future completes.
+  ## Topic equals data (single frame); use prefix matching for filtering.
+  let fut = newFuture[DtlsSubMessage]()
+  s.pendingRecv.add(fut)
+  let tid = armTimeoutFor[DtlsSubMessage](s.loop, fut, timeoutMs)
+  cancelTimeoutFor[DtlsSubMessage](s.loop, tid, fut)
+  ensurePump[DtlsSubMessage](s.loop, fut)
+  fut
+
+proc runAsync*(s: DtlsSubSocket): Future[void] {.async.} =
+  ## Drives the socket loop cooperatively with asyncdispatch until `stop`.
+  await runLoopAsync(s.loop)
+
+proc sendAsync*(s: DtlsPubSocket; data: string): Future[bool] =
+  ## Async wrapper over the nonblocking `publish` for composition in async code.
+  let fut = newFuture[bool]()
+  fut.complete(s.publish(data))
+  fut
+
+proc publishAsync*(s: DtlsPubSocket; data: string): Future[bool] =
+  ## Naming-symmetry alias for `sendAsync`; publishes `data` to subscribers.
+  let fut = newFuture[bool]()
+  fut.complete(s.publish(data))
+  fut
+
+proc runAsync*(s: DtlsPubSocket): Future[void] {.async.} =
+  ## Drives the socket loop cooperatively with asyncdispatch until `stop`.
+  await runLoopAsync(s.loop)
+
+proc recvReplyAsync*(s: DtlsReqSocket; timeoutMs: int = -1): Future[string] =
+  if s.pendingReply != nil and not s.pendingReply.finished:
+    let f = newFuture[string]()
+    f.fail(newException(ValueError, "concurrent recvReplyAsync not supported"))
+    return f
+  let fut = newFuture[string]()
+  s.pendingReply = fut
+  let tid = armTimeoutFor[string](s.loop, fut, timeoutMs)
+  cancelTimeoutFor[string](s.loop, tid, fut)
+  ensurePump[string](s.loop, fut)
+  fut
+
+proc requestAsync*(s: DtlsReqSocket; data: string;
+    timeoutMs: int = -1): Future[string] =
+  if not s.send(data):
+    let f = newFuture[string]()
+    f.fail(newException(IOError, "request not sent: no session or reply pending"))
+    return f
+  s.recvReplyAsync(timeoutMs)
+
+proc sendAsync*(s: DtlsReqSocket; data: string): Future[bool] =
+  let fut = newFuture[bool]()
+  fut.complete(s.send(data))
+  fut
+
+proc runAsync*(s: DtlsReqSocket): Future[void] {.async.} =
+  ## Drives the socket loop cooperatively with asyncdispatch until `stop`.
+  await runLoopAsync(s.loop)
+
+proc recvRequestAsync*(s: DtlsRepSocket; timeoutMs: int = -1): Future[string] =
+  let fut = newFuture[string]()
+  s.pendingRequest.add(fut)
+  let tid = armTimeoutFor[string](s.loop, fut, timeoutMs)
+  cancelTimeoutFor[string](s.loop, tid, fut)
+  ensurePump[string](s.loop, fut)
+  fut
+
+proc replyAsync*(s: DtlsRepSocket; data: string): Future[bool] =
+  let fut = newFuture[bool]()
+  fut.complete(s.send(data))
+  fut
+
+proc runAsync*(s: DtlsRepSocket): Future[void] {.async.} =
+  ## Drives the socket loop cooperatively with asyncdispatch until `stop`.
+  await runLoopAsync(s.loop)
+
+proc sendAsync*(s: DtlsPushSocket; data: string): Future[bool] =
+  ## Async wrapper over the nonblocking `send` for composition in async code.
+  let fut = newFuture[bool]()
+  fut.complete(s.send(data))
+  fut
+
+proc runAsync*(s: DtlsPushSocket): Future[void] {.async.} =
+  ## Drives the socket loop cooperatively with asyncdispatch until `stop`.
+  await runLoopAsync(s.loop)
+
+proc recvAsync*(s: DtlsPullSocket; timeoutMs: int = -1): Future[string] =
+  ## Awaitable receive of the next DTLS PULL message. Coexists with `onMessage`;
+  ## the payload is copied to an owned string before the future completes.
+  let fut = newFuture[string]()
+  s.pendingRecv.add(fut)
+  let tid = armTimeoutFor[string](s.loop, fut, timeoutMs)
+  cancelTimeoutFor[string](s.loop, tid, fut)
+  ensurePump[string](s.loop, fut)
+  fut
+
+proc sendAsync*(s: DtlsPullSocket; data: string): Future[bool] =
+  ## Async wrapper over the nonblocking `send` for composition in async code.
+  let fut = newFuture[bool]()
+  fut.complete(s.send(data))
+  fut
+
+proc runAsync*(s: DtlsPullSocket): Future[void] {.async.} =
+  ## Drives the socket loop cooperatively with asyncdispatch until `stop`.
+  await runLoopAsync(s.loop)

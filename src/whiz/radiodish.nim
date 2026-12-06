@@ -27,10 +27,13 @@ import std/[sequtils]
 import powpow/[loop, types, net/udp]
 import powpow/net/common
 import ./zmtp
+import ./asyncutil
 
-export loop, types, udp, common, zmtp
+export loop, types, udp, common, zmtp, asyncutil
 
 type
+  DishMessage* = tuple[group: string, data: string]
+
   RadioSocket* = ref object
     loop: Loop
     ownsLoop: bool
@@ -45,6 +48,7 @@ type
     groups: seq[string]
     onMessage*: proc(group: openArray[byte]; data: openArray[byte]) {.closure.}
     onClose*: proc() {.closure.}
+    pendingRecv: seq[Future[DishMessage]]
 
 # ── RadioSocket ─────────────────────────────────────────────────────────────
 
@@ -71,7 +75,7 @@ proc pauseTimer*(s: RadioSocket; id: TimerId) {.inline.} =
   s.loop.pauseTimer(id)
 proc resumeTimer*(s: RadioSocket; id: TimerId) {.inline.} =
   s.loop.resumeTimer(id)
-proc deferCall*(s: RadioSocket; cb: Callback) {.inline.} =
+proc deferCall*(s: RadioSocket; cb: types.Callback) {.inline.} =
   s.loop.deferCall(cb)
 
 proc connect*(s: RadioSocket; address: string; port: int) =
@@ -134,7 +138,7 @@ proc pauseTimer*(s: DishSocket; id: TimerId) {.inline.} =
   s.loop.pauseTimer(id)
 proc resumeTimer*(s: DishSocket; id: TimerId) {.inline.} =
   s.loop.resumeTimer(id)
-proc deferCall*(s: DishSocket; cb: Callback) {.inline.} =
+proc deferCall*(s: DishSocket; cb: types.Callback) {.inline.} =
   s.loop.deferCall(cb)
 
 proc dishMatches(groups: seq[string]; body: ptr byte; bodyLen: int): bool =
@@ -160,10 +164,29 @@ proc feedDish(s: DishSocket; data: openArray[byte]) =
   if (f2 and ZmtpCommand) != 0: return
   if c1 + c2 != data.len: return # exactly two frames per datagram
   if not dishMatches(s.groups, gb, glen): return
+  var groupStr = newString(glen)
+  if glen > 0 and gb != nil:
+    copyMem(addr groupStr[0], gb, glen)
+  var dataStr = newString(plen)
+  if plen > 0 and pb != nil:
+    copyMem(addr dataStr[0], pb, plen)
+  if s.pendingRecv.len > 0:
+    completePendingWith[DishMessage](s.pendingRecv, (group: groupStr, data: dataStr))
   if s.onMessage == nil: return
   let gv = cast[ptr UncheckedArray[byte]](gb)
   let pv = cast[ptr UncheckedArray[byte]](pb)
-  s.onMessage(gv.toOpenArray(0, glen - 1), pv.toOpenArray(0, plen - 1))
+  if glen > 0 and plen > 0:
+    s.onMessage(gv.toOpenArray(0, glen - 1), pv.toOpenArray(0, plen - 1))
+  elif glen > 0:
+    let empty: seq[byte] = @[]
+    s.onMessage(gv.toOpenArray(0, glen - 1), empty)
+  elif plen > 0:
+    let empty: seq[byte] = @[]
+    s.onMessage(empty, pv.toOpenArray(0, plen - 1))
+  else:
+    let emptyA: seq[byte] = @[]
+    let emptyB: seq[byte] = @[]
+    s.onMessage(emptyA, emptyB)
 
 proc `bind`*(s: DishSocket; address: string; port: int) =
   if s.sock != nil:
@@ -183,6 +206,7 @@ proc leave*(s: DishSocket; group: string) =
   s.groups.keepItIf(it != group)
 
 proc close*(s: DishSocket) =
+  failPendingWith[DishMessage](s.pendingRecv, "socket closed while awaiting message")
   if s.sock != nil:
     s.sock.close()
     s.sock = nil
@@ -190,3 +214,32 @@ proc close*(s: DishSocket) =
   if s.onClose != nil: s.onClose()
   if s.ownsLoop and s.loop != nil:
     s.loop.close()
+
+# ── Async API ─────────────────────────────────────────────────────────────────
+
+proc recvAsync*(s: DishSocket; timeoutMs = -1): Future[DishMessage] =
+  ## Awaitable receive of the next DISH message. Coexists with `onMessage`;
+  ## group and payload are copied to owned strings before the future completes.
+  ## Fails with WhizTimeoutError on timeout, IOError on close or loop stop.
+  let fut = newFuture[DishMessage]()
+  s.pendingRecv.add(fut)
+  let tid = armTimeoutFor[DishMessage](s.loop, fut, timeoutMs)
+  cancelTimeoutFor[DishMessage](s.loop, tid, fut)
+  ensurePump[DishMessage](s.loop, fut)
+  fut
+
+proc sendAsync*(s: RadioSocket; group, data: openArray[byte]): Future[bool] =
+  ## Async wrapper over the nonblocking `send` for composition in async code.
+  let fut = newFuture[bool]()
+  fut.complete(s.send(group, data))
+  fut
+
+proc sendAsync*(s: RadioSocket; group, data: string): Future[bool] =
+  ## String overload of async send.
+  let fut = newFuture[bool]()
+  fut.complete(s.send(group, data))
+  fut
+
+proc runAsync*(s: RadioSocket | DishSocket): Future[void] {.async.} =
+  ## Drives the socket loop cooperatively with asyncdispatch until `stop`.
+  await runLoopAsync(s.loop)

@@ -9,11 +9,12 @@
 import std/[sequtils]
 import powpow/[loop, types, net/tcp]
 import ./zmtp
+import ./asyncutil
 import ./auth
 import ./curve
 import ./tls
 
-export loop, types, tcp, zmtp, auth, curve, tls
+export loop, types, tcp, zmtp, auth, curve, tls, asyncutil
 
 type
   PushSocket* = ref object
@@ -43,6 +44,7 @@ type
     conns:      seq[ZmtpConnection]
     onMessage*: proc(data: openArray[byte]) {.closure.}
     onClose*:   proc() {.closure.}
+    pendingRecv: seq[Future[string]]
     authMech:   string
     authPubKey, authSecKey, authSrvKey: array[32, uint8]
     tls: TlsConfig
@@ -145,7 +147,7 @@ proc pauseTimer*(s: PushSocket; id: TimerId) {.inline.} =
   s.loop.pauseTimer(id)
 proc resumeTimer*(s: PushSocket; id: TimerId) {.inline.} =
   s.loop.resumeTimer(id)
-proc deferCall*(s: PushSocket; cb: Callback) {.inline.} =
+proc deferCall*(s: PushSocket; cb: types.Callback) {.inline.} =
   s.loop.deferCall(cb)
 
 proc send*(push: PushSocket; data: string): bool {.discardable.} =
@@ -301,7 +303,7 @@ proc pauseTimer*(s: PullSocket; id: TimerId) {.inline.} =
   s.loop.pauseTimer(id)
 proc resumeTimer*(s: PullSocket; id: TimerId) {.inline.} =
   s.loop.resumeTimer(id)
-proc deferCall*(s: PullSocket; cb: Callback) {.inline.} =
+proc deferCall*(s: PullSocket; cb: types.Callback) {.inline.} =
   s.loop.deferCall(cb)
 
 proc send*(pull: PullSocket; data: string): bool {.discardable.} =
@@ -314,6 +316,7 @@ proc send*(pull: PullSocket; data: string): bool {.discardable.} =
   false
 
 proc close*(pull: PullSocket) =
+  failPendingWith[string](pull.pendingRecv, "socket closed while awaiting message")
   for zc in pull.conns:
     zc.close()
   pull.conns.setLen(0)
@@ -354,6 +357,8 @@ proc `bind`*(pull: PullSocket; address: string; port: int = 0;
         return
 
     zc.onMessage = proc(zc: ZmtpConnection; data: openArray[byte]) =
+      if ps.pendingRecv.len > 0:
+        completePendingWith[string](ps.pendingRecv, copyBytesToString(data))
       if ps.onMessage != nil:
         ps.onMessage(data)
 
@@ -413,6 +418,8 @@ proc connect*(pull: PullSocket; address: string; port: int = 0;
         ps.conns.keepItIf(it != zc)
 
     zc.onMessage = proc(zc: ZmtpConnection; data: openArray[byte]) =
+      if ps.pendingRecv.len > 0:
+        completePendingWith[string](ps.pendingRecv, copyBytesToString(data))
       if ps.onMessage != nil:
         ps.onMessage(data)
 
@@ -439,3 +446,32 @@ proc connect*(pull: PullSocket; address: string; port: int = 0;
       pull.loop.connectUnix(address, onConnect, feedData, onClose)
     else:
       raise newException(NetError, "Unix sockets not supported on Windows")
+
+# ── Async API ─────────────────────────────────────────────────────────────────
+
+proc sendAsync*(push: PushSocket; data: string): Future[bool] =
+  ## Async wrapper over the nonblocking `send` for composition in async code.
+  let fut = newFuture[bool]()
+  fut.complete(push.send(data))
+  fut
+
+proc recvAsync*(pull: PullSocket; timeoutMs: int = -1): Future[string] =
+  ## Awaitable receive of the next PULL message. Coexists with `onMessage`;
+  ## the payload is copied to an owned string before the future completes.
+  ## Fails with TimeoutError on timeout, IOError on close or loop stop.
+  let fut = newFuture[string]()
+  pull.pendingRecv.add(fut)
+  let tid = armTimeoutFor[string](pull.loop, fut, timeoutMs)
+  cancelTimeoutFor[string](pull.loop, tid, fut)
+  ensurePump[string](pull.loop, fut)
+  fut
+
+proc sendAsync*(pull: PullSocket; data: string): Future[bool] =
+  ## Async wrapper over `PullSocket.send` (most recent PUSH peer) for symmetry.
+  let fut = newFuture[bool]()
+  fut.complete(pull.send(data))
+  fut
+
+proc runAsync*(s: PushSocket | PullSocket): Future[void] {.async.} =
+  ## Drives the socket loop cooperatively with asyncdispatch until `stop`.
+  await runLoopAsync(s.loop)

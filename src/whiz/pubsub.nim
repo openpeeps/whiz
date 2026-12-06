@@ -9,11 +9,15 @@
 import std/[tables, sequtils, strutils]
 import powpow/[loop, types, net/tcp]
 import ./zmtp
+import ./asyncutil
 import ./auth
 import ./curve
 import ./tls
 
-export tcp, loop, types, zmtp, auth, curve, tls
+export loop, types, tcp, zmtp, auth, curve, tls, asyncutil
+
+type
+  SubMessage* = tuple[topic: string, data: string]
 
 # ── TopicHub (in-process pub/sub) ──────────────────────────────────────────
 
@@ -47,7 +51,7 @@ proc pauseTimer*(h: TopicHub; id: TimerId) {.inline.} =
   h.loop.pauseTimer(id)
 proc resumeTimer*(h: TopicHub; id: TimerId) {.inline.} =
   h.loop.resumeTimer(id)
-proc deferCall*(h: TopicHub; cb: Callback) {.inline.} =
+proc deferCall*(h: TopicHub; cb: types.Callback) {.inline.} =
   h.loop.deferCall(cb)
 
 proc close*(h: TopicHub) =
@@ -107,6 +111,7 @@ type
     subscriptions: seq[string]
     onMessage*: proc(topic: openArray[byte]; data: openArray[byte]) {.closure.}
     onClose*: proc() {.closure.}
+    pendingRecv: seq[Future[SubMessage]]
     authMech: string
     authPubKey, authSecKey, authSrvKey: array[32, uint8]
     tls: TlsConfig
@@ -325,9 +330,9 @@ proc resumeTimer*(s: PubSocket; id: TimerId) {.inline.} =
   s.loop.resumeTimer(id)
 proc resumeTimer*(s: SubSocket; id: TimerId) {.inline.} =
   s.loop.resumeTimer(id)
-proc deferCall*(s: PubSocket; cb: Callback) {.inline.} =
+proc deferCall*(s: PubSocket; cb: types.Callback) {.inline.} =
   s.loop.deferCall(cb)
-proc deferCall*(s: SubSocket; cb: Callback) {.inline.} =
+proc deferCall*(s: SubSocket; cb: types.Callback) {.inline.} =
   s.loop.deferCall(cb)
 
 proc close*(pub: PubSocket) =
@@ -395,6 +400,9 @@ proc connect*(sub: SubSocket; address: string; port: int = 0;
         discard zc.sendCommand("SUBSCRIBE", frame)
 
     zc.onMessage = proc(zc: ZmtpConnection; data: openArray[byte]) =
+      if sub.pendingRecv.len > 0:
+        let s = copyBytesToString(data)
+        completePendingWith[SubMessage](sub.pendingRecv, (topic: s, data: s))
       if sub.onMessage != nil:
         sub.onMessage(data, data)
 
@@ -424,6 +432,7 @@ proc connect*(sub: SubSocket; address: string; port: int = 0;
       raise newException(NetError, "Unix sockets not supported on Windows")
 
 proc close*(sub: SubSocket) =
+  failPendingWith[SubMessage](sub.pendingRecv, "socket closed while awaiting message")
   for zc in sub.pubConns:
     zc.close()
   sub.pubConns.setLen(0)
@@ -450,3 +459,33 @@ proc unsubscribe*(sub: SubSocket; topic: string) =
       if topic.len > 0:
         copyMem(addr frame[1], addr topic[0], topic.len)
       discard zc.sendCommand("UNSUBSCRIBE", frame)
+
+# ── Async API ─────────────────────────────────────────────────────────────────
+
+proc recvAsync*(sub: SubSocket; timeoutMs: int = -1): Future[SubMessage] =
+  ## Awaitable receive of the next SUB message. Coexists with `onMessage`;
+  ## the payload is copied to an owned string before the future completes.
+  ## Topic equals data (pub/sub carries a single frame); use prefix matching
+  ## on `topic`/`data` for filtering.
+  let fut = newFuture[SubMessage]()
+  sub.pendingRecv.add(fut)
+  let tid = armTimeoutFor[SubMessage](sub.loop, fut, timeoutMs)
+  cancelTimeoutFor[SubMessage](sub.loop, tid, fut)
+  ensurePump[SubMessage](sub.loop, fut)
+  fut
+
+proc sendAsync*(pub: PubSocket; data: string): Future[bool] =
+  ## Async wrapper over the nonblocking `publish` for composition in async code.
+  let fut = newFuture[bool]()
+  fut.complete(pub.publish(data))
+  fut
+
+proc publishAsync*(pub: PubSocket; data: string): Future[bool] =
+  ## Naming-symmetry alias for `sendAsync`; publishes `data` to subscribers.
+  let fut = newFuture[bool]()
+  fut.complete(pub.publish(data))
+  fut
+
+proc runAsync*(s: PubSocket | SubSocket | TopicHub): Future[void] {.async.} =
+  ## Drives the socket/hub loop cooperatively with asyncdispatch until `stop`.
+  await runLoopAsync(s.loop)

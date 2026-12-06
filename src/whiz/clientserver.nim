@@ -14,11 +14,12 @@
 import std/[sequtils]
 import powpow/[loop, types, net/tcp]
 import ./zmtp
+import ./asyncutil
 import ./auth
 import ./curve
 import ./tls
 
-export loop, types, tcp, zmtp, auth, curve, tls
+export loop, types, tcp, zmtp, auth, curve, tls, asyncutil
 
 type
   ServerClient* = ref object
@@ -35,6 +36,8 @@ type
     onReply*:   proc(data: openArray[byte]) {.closure.}
     onReplyMultipart*: proc(frames: seq[seq[byte]]) {.closure.}
     onClose*:   proc() {.closure.}
+    pendingReply: seq[Future[string]]
+    pendingReplyMultipart: seq[Future[seq[string]]]
     authMech:   string
     authPubKey, authSecKey, authSrvKey: array[32, uint8]
     authUser, authPass: string
@@ -57,6 +60,8 @@ type
     onRequest*: proc(client: ServerClient; data: openArray[byte]) {.closure.}
     onRequestMultipart*: proc(client: ServerClient; frames: seq[seq[byte]]) {.closure.}
     onClose*:   proc() {.closure.}
+    pendingRequest: seq[Future[tuple[client: ServerClient, data: string]]]
+    pendingRequestMultipart: seq[Future[tuple[client: ServerClient, frames: seq[string]]]]
     authMech:   string
     authPubKey, authSecKey, authSrvKey: array[32, uint8]
     authUser, authPass: string
@@ -211,7 +216,7 @@ proc pauseTimer*(s: ClientSocket; id: TimerId) {.inline.} =
   s.loop.pauseTimer(id)
 proc resumeTimer*(s: ClientSocket; id: TimerId) {.inline.} =
   s.loop.resumeTimer(id)
-proc deferCall*(s: ClientSocket; cb: Callback) {.inline.} =
+proc deferCall*(s: ClientSocket; cb: types.Callback) {.inline.} =
   s.loop.deferCall(cb)
 
 proc send*(cli: ClientSocket; data: string): bool {.discardable.} =
@@ -234,6 +239,14 @@ proc sendMultipart*(cli: ClientSocket; frames: openArray[string]): bool {.discar
   cli.conn.sendMultipart(fb)
 
 proc close*(cli: ClientSocket) =
+  for fut in cli.pendingReply:
+    if fut != nil and not fut.finished:
+      fut.fail(newException(WhizClosedError, "socket closed while awaiting message"))
+  cli.pendingReply.setLen(0)
+  for fut in cli.pendingReplyMultipart:
+    if fut != nil and not fut.finished:
+      fut.fail(newException(WhizClosedError, "socket closed while awaiting message"))
+  cli.pendingReplyMultipart.setLen(0)
   if cli.conn != nil:
     cli.conn.close()
     cli.conn = nil
@@ -251,6 +264,11 @@ proc wireClientHandlers(cli: ClientSocket; zc: ZmtpConnection) =
       zc.close()
       cli.conn = nil
   zc.onMultipart = proc(zc: ZmtpConnection; frames: seq[seq[byte]]) =
+    let framesStr = copyFramesToStrings(frames)
+    if framesStr.len == 1 and cli.pendingReply.len > 0:
+      completePendingWith[string](cli.pendingReply, framesStr[0])
+    if cli.pendingReplyMultipart.len > 0:
+      completePendingWith[seq[string]](cli.pendingReplyMultipart, framesStr)
     if frames.len == 1 and cli.onReply != nil:
       cli.onReply(frames[0])
     if cli.onReplyMultipart != nil:
@@ -354,7 +372,7 @@ proc pauseTimer*(s: ServerSocket; id: TimerId) {.inline.} =
   s.loop.pauseTimer(id)
 proc resumeTimer*(s: ServerSocket; id: TimerId) {.inline.} =
   s.loop.resumeTimer(id)
-proc deferCall*(s: ServerSocket; cb: Callback) {.inline.} =
+proc deferCall*(s: ServerSocket; cb: types.Callback) {.inline.} =
   s.loop.deferCall(cb)
 
 proc peerCount*(srv: ServerSocket): int =
@@ -389,6 +407,14 @@ proc sendToId*(srv: ServerSocket; id: uint32; data: string): bool {.discardable.
   false
 
 proc close*(srv: ServerSocket) =
+  for fut in srv.pendingRequest:
+    if fut != nil and not fut.finished:
+      fut.fail(newException(WhizClosedError, "socket closed while awaiting request"))
+  srv.pendingRequest.setLen(0)
+  for fut in srv.pendingRequestMultipart:
+    if fut != nil and not fut.finished:
+      fut.fail(newException(WhizClosedError, "socket closed while awaiting request"))
+  srv.pendingRequestMultipart.setLen(0)
   for client in srv.clients:
     client.zc.close()
   srv.clients.setLen(0)
@@ -411,6 +437,13 @@ proc wireServerHandlers(srv: ServerSocket; client: ServerClient; zc: ZmtpConnect
       zc.close()
       srv.dropClient(client)
   zc.onMultipart = proc(zc: ZmtpConnection; frames: seq[seq[byte]]) =
+    let framesStr = copyFramesToStrings(frames)
+    if framesStr.len == 1 and srv.pendingRequest.len > 0:
+      completePendingWith[tuple[client: ServerClient, data: string]](
+        srv.pendingRequest, (client, framesStr[0]))
+    if srv.pendingRequestMultipart.len > 0:
+      completePendingWith[tuple[client: ServerClient, frames: seq[string]]](
+        srv.pendingRequestMultipart, (client, framesStr))
     if frames.len == 1 and srv.onRequest != nil:
       srv.onRequest(client, frames[0])
     if srv.onRequestMultipart != nil:
@@ -495,3 +528,82 @@ proc connect*(srv: ServerSocket; address: string; port: int = 0;
       srv.loop.connectUnix(address, onConnect, feedData, onClose)
     else:
       raise newException(NetError, "Unix sockets not supported on Windows")
+
+# ── Async API ─────────────────────────────────────────────────────────────────
+
+proc recvAsync*(cli: ClientSocket; timeoutMs: int = -1): Future[string] =
+  ## Awaitable receive of the next single-frame reply. Coexists with
+  ## `onReply`; the payload is copied to an owned string before completion.
+  let fut = newFuture[string]()
+  cli.pendingReply.add(fut)
+  let tid = armTimeoutFor[string](cli.loop, fut, timeoutMs)
+  cancelTimeoutFor[string](cli.loop, tid, fut)
+  ensurePump[string](cli.loop, fut)
+  fut
+
+proc recvMultipartAsync*(cli: ClientSocket;
+    timeoutMs: int = -1): Future[seq[string]] =
+  ## Awaitable receive of the next multipart reply. Frames are copied to
+  ## owned strings before the future completes.
+  let fut = newFuture[seq[string]]()
+  cli.pendingReplyMultipart.add(fut)
+  let tid = armTimeoutFor[seq[string]](cli.loop, fut, timeoutMs)
+  cancelTimeoutFor[seq[string]](cli.loop, tid, fut)
+  ensurePump[seq[string]](cli.loop, fut)
+  fut
+
+proc sendAsync*(cli: ClientSocket; data: string): Future[bool] =
+  ## Async wrapper over the nonblocking `send` for composition in async code.
+  let fut = newFuture[bool]()
+  fut.complete(cli.send(data))
+  fut
+
+proc requestAsync*(cli: ClientSocket; data: string;
+    timeoutMs: int = -1): Future[string] =
+  ## Sends one request then awaits the next single-frame reply.
+  if not cli.send(data):
+    let f = newFuture[string]()
+    f.fail(newException(IOError, "request not sent: no connection or transport dead"))
+    return f
+  cli.recvAsync(timeoutMs)
+
+proc recvAsync*(srv: ServerSocket;
+    timeoutMs: int = -1): Future[tuple[client: ServerClient, data: string]] =
+  ## Awaitable receive of the next single-frame request with its sender.
+  let fut = newFuture[tuple[client: ServerClient, data: string]]()
+  srv.pendingRequest.add(fut)
+  let tid = armTimeoutFor[tuple[client: ServerClient, data: string]](
+    srv.loop, fut, timeoutMs)
+  cancelTimeoutFor[tuple[client: ServerClient, data: string]](srv.loop, tid, fut)
+  ensurePump[tuple[client: ServerClient, data: string]](srv.loop, fut)
+  fut
+
+proc recvMultipartAsync*(srv: ServerSocket; timeoutMs: int = -1):
+    Future[tuple[client: ServerClient, frames: seq[string]]] =
+  ## Awaitable receive of the next multipart request with its sender.
+  let fut = newFuture[tuple[client: ServerClient, frames: seq[string]]]()
+  srv.pendingRequestMultipart.add(fut)
+  let tid = armTimeoutFor[tuple[client: ServerClient, frames: seq[string]]](
+    srv.loop, fut, timeoutMs)
+  cancelTimeoutFor[tuple[client: ServerClient, frames: seq[string]]](
+    srv.loop, tid, fut)
+  ensurePump[tuple[client: ServerClient, frames: seq[string]]](srv.loop, fut)
+  fut
+
+proc sendToAsync*(srv: ServerSocket; client: ServerClient;
+    data: string): Future[bool] =
+  ## Async wrapper over `sendTo` for composition in async code.
+  let fut = newFuture[bool]()
+  fut.complete(srv.sendTo(client, data))
+  fut
+
+proc sendToIdAsync*(srv: ServerSocket; id: uint32;
+    data: string): Future[bool] =
+  ## Async wrapper over `sendToId` for composition in async code.
+  let fut = newFuture[bool]()
+  fut.complete(srv.sendToId(id, data))
+  fut
+
+proc runAsync*(s: ClientSocket | ServerSocket): Future[void] {.async.} =
+  ## Drives the socket loop cooperatively with asyncdispatch until `stop`.
+  await runLoopAsync(s.loop)

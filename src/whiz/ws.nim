@@ -11,7 +11,8 @@
 import std/[sequtils, strutils]
 import powpow/[loop, types, net/tcp, proto/ws]
 import ./zmtp
-export loop, types, tcp, ws, zmtp
+import ./asyncutil
+export loop, types, tcp, ws, zmtp, asyncutil
 
 type
   WsTransportOptions* = object
@@ -67,6 +68,7 @@ type
     conn: Connection
     onMessage*: proc(data: openArray[byte]) {.closure.}
     onClose*: proc() {.closure.}
+    pendingRecv: seq[Future[string]]
 
 proc newWsPairSocket*(loop: Loop): WsPairSocket =
   WsPairSocket(loop: loop, ownsLoop: false)
@@ -91,7 +93,7 @@ proc pauseTimer*(s: WsPairSocket; id: TimerId) {.inline.} =
   s.loop.pauseTimer(id)
 proc resumeTimer*(s: WsPairSocket; id: TimerId) {.inline.} =
   s.loop.resumeTimer(id)
-proc deferCall*(s: WsPairSocket; cb: Callback) {.inline.} =
+proc deferCall*(s: WsPairSocket; cb: types.Callback) {.inline.} =
   s.loop.deferCall(cb)
 proc send*(s: WsPairSocket; data: string): bool {.discardable.} =
   if s.zc != nil and s.zc.state == ZmtpEstablished:
@@ -99,6 +101,7 @@ proc send*(s: WsPairSocket; data: string): bool {.discardable.} =
   false
 
 proc close*(s: WsPairSocket) =
+  failPendingWith[string](s.pendingRecv, "socket closed while awaiting message")
   if s.zc != nil:
     s.zc.close()
     s.zc = nil
@@ -160,6 +163,8 @@ proc `bind`*(s: WsPairSocket; address: string; port: int;
         s.zc = nil
         s.ws = nil
     zc.onMessage = proc(zc: ZmtpConnection; data: openArray[byte]) =
+      if s.pendingRecv.len > 0:
+        completePendingWith[string](s.pendingRecv, copyBytesToString(data))
       if s.onMessage != nil: s.onMessage(data)
     zc.onClose = proc(zc: ZmtpConnection) =
       s.zc = nil
@@ -191,6 +196,8 @@ proc connect*(s: WsPairSocket; address: string; port: int; path: string = "/";
           self.zc = nil
           self.ws = nil
       zc.onMessage = proc(zc: ZmtpConnection; data: openArray[byte]) {.closure.} =
+        if self.pendingRecv.len > 0:
+          completePendingWith[string](self.pendingRecv, copyBytesToString(data))
         if self.onMessage != nil: self.onMessage(data)
       zc.onClose = proc(zc: ZmtpConnection) {.closure.} =
         self.zc = nil
@@ -248,7 +255,7 @@ proc pauseTimer*(s: WsPubSocket; id: TimerId) {.inline.} =
   s.loop.pauseTimer(id)
 proc resumeTimer*(s: WsPubSocket; id: TimerId) {.inline.} =
   s.loop.resumeTimer(id)
-proc deferCall*(s: WsPubSocket; cb: Callback) {.inline.} =
+proc deferCall*(s: WsPubSocket; cb: types.Callback) {.inline.} =
   s.loop.deferCall(cb)
 
 proc close*(s: WsPubSocket) =
@@ -326,6 +333,8 @@ proc `bind`*(s: WsPubSocket; address: string; port: int;
 # ── WsSubSocket ───────────────────────────────────────────────────────────────
 
 type
+  SubMessage* = tuple[topic: string, data: string]
+
   WsSubSocket* = ref object
     loop: Loop
     ownsLoop: bool
@@ -336,6 +345,7 @@ type
     subscriptions: seq[string]
     onMessage*: proc(topic: openArray[byte]; data: openArray[byte]) {.closure.}
     onClose*: proc() {.closure.}
+    pendingRecv: seq[Future[SubMessage]]
 
 proc newWsSubSocket*(loop: Loop): WsSubSocket =
   WsSubSocket(loop: loop, ws: @[], zcs: @[], subscriptions: @[], ownsLoop: false)
@@ -358,10 +368,11 @@ proc pauseTimer*(s: WsSubSocket; id: TimerId) {.inline.} =
   s.loop.pauseTimer(id)
 proc resumeTimer*(s: WsSubSocket; id: TimerId) {.inline.} =
   s.loop.resumeTimer(id)
-proc deferCall*(s: WsSubSocket; cb: Callback) {.inline.} =
+proc deferCall*(s: WsSubSocket; cb: types.Callback) {.inline.} =
   s.loop.deferCall(cb)
 
 proc close*(s: WsSubSocket) =
+  failPendingWith[SubMessage](s.pendingRecv, "socket closed while awaiting message")
   for zc in s.zcs:
     zc.close()
   s.zcs.setLen(0)
@@ -444,6 +455,9 @@ proc connect*(s: WsSubSocket; address: string; port: int; path: string = "/";
             copyMem(addr frame[1], addr topic[0], topic.len)
           discard zc.sendCommand("SUBSCRIBE", frame)
       zc.onMessage = proc(zc: ZmtpConnection; data: openArray[byte]) {.closure.} =
+        if self.pendingRecv.len > 0:
+          let s = copyBytesToString(data)
+          completePendingWith[SubMessage](self.pendingRecv, (topic: s, data: s))
         if self.onMessage != nil:
           self.onMessage(data, data)
       zc.onClose = proc(zc: ZmtpConnection) {.closure.} =
@@ -480,6 +494,7 @@ type
     waiting: bool
     onReply*: proc(data: openArray[byte]) {.closure.}
     onClose*: proc() {.closure.}
+    pendingReply: Future[string]
 
 proc newWsReqSocket*(loop: Loop): WsReqSocket =
   WsReqSocket(loop: loop, ownsLoop: false)
@@ -502,7 +517,7 @@ proc pauseTimer*(s: WsReqSocket; id: TimerId) {.inline.} =
   s.loop.pauseTimer(id)
 proc resumeTimer*(s: WsReqSocket; id: TimerId) {.inline.} =
   s.loop.resumeTimer(id)
-proc deferCall*(s: WsReqSocket; cb: Callback) {.inline.} =
+proc deferCall*(s: WsReqSocket; cb: types.Callback) {.inline.} =
   s.loop.deferCall(cb)
 
 proc send*(s: WsReqSocket; data: string): bool {.discardable.} =
@@ -514,6 +529,9 @@ proc send*(s: WsReqSocket; data: string): bool {.discardable.} =
   false
 
 proc close*(s: WsReqSocket) =
+  if s.pendingReply != nil and not s.pendingReply.finished:
+    s.pendingReply.fail(newException(WhizClosedError, "socket closed while awaiting reply"))
+  s.pendingReply = nil
   if s.zc != nil:
     s.zc.close()
     s.zc = nil
@@ -558,11 +576,17 @@ proc connect*(s: WsReqSocket; address: string; port: int; path: string = "/";
           self.ws = nil
       zc.onMessage = proc(zc: ZmtpConnection; data: openArray[byte]) {.closure.} =
         self.waiting = false
+        if self.pendingReply != nil and not self.pendingReply.finished:
+          self.pendingReply.complete(copyBytesToString(data))
+          self.pendingReply = nil
         if self.onReply != nil:
           self.onReply(data)
       zc.onClose = proc(zc: ZmtpConnection) {.closure.} =
         self.zc = nil
         self.ws = nil
+        if self.pendingReply != nil and not self.pendingReply.finished:
+          self.pendingReply.fail(newException(WhizClosedError, "connection closed while awaiting reply"))
+          self.pendingReply = nil
         if self.onClose != nil: self.onClose()
       wsSendGreeting(zc, ws),
     onClose = proc(ws: WsConnection; code: int; reason: string) {.closure.} =
@@ -590,6 +614,7 @@ type
     hasRequest: bool
     onRequest*: proc(data: openArray[byte]) {.closure.}
     onClose*: proc() {.closure.}
+    pendingRequest: seq[Future[string]]
 
 proc newWsRepSocket*(loop: Loop): WsRepSocket =
   WsRepSocket(loop: loop, ownsLoop: false)
@@ -612,7 +637,7 @@ proc pauseTimer*(s: WsRepSocket; id: TimerId) {.inline.} =
   s.loop.pauseTimer(id)
 proc resumeTimer*(s: WsRepSocket; id: TimerId) {.inline.} =
   s.loop.resumeTimer(id)
-proc deferCall*(s: WsRepSocket; cb: Callback) {.inline.} =
+proc deferCall*(s: WsRepSocket; cb: types.Callback) {.inline.} =
   s.loop.deferCall(cb)
 
 proc send*(s: WsRepSocket; data: string): bool {.discardable.} =
@@ -624,6 +649,7 @@ proc send*(s: WsRepSocket; data: string): bool {.discardable.} =
   false
 
 proc close*(s: WsRepSocket) =
+  failPendingWith[string](s.pendingRequest, "socket closed while awaiting request")
   if s.zc != nil:
     s.zc.close()
     if s.onClose != nil: s.onClose()
@@ -675,6 +701,8 @@ proc `bind`*(s: WsRepSocket; address: string; port: int;
     zc.onMessage = proc(zc: ZmtpConnection; data: openArray[byte]) =
       if not s.hasRequest:
         s.hasRequest = true
+        if s.pendingRequest.len > 0:
+          completePendingWith[string](s.pendingRequest, copyBytesToString(data))
         if s.onRequest != nil:
           s.onRequest(data)
     zc.onClose = proc(zc: ZmtpConnection) =
@@ -719,7 +747,7 @@ proc pauseTimer*(s: WsPushSocket; id: TimerId) {.inline.} =
   s.loop.pauseTimer(id)
 proc resumeTimer*(s: WsPushSocket; id: TimerId) {.inline.} =
   s.loop.resumeTimer(id)
-proc deferCall*(s: WsPushSocket; cb: Callback) {.inline.} =
+proc deferCall*(s: WsPushSocket; cb: types.Callback) {.inline.} =
   s.loop.deferCall(cb)
 
 proc send*(s: WsPushSocket; data: string): bool {.discardable.} =
@@ -857,6 +885,7 @@ type
     zcs: seq[ZmtpConnection]
     onMessage*: proc(data: openArray[byte]) {.closure.}
     onClose*: proc() {.closure.}
+    pendingRecv: seq[Future[string]]
 
 proc newWsPullSocket*(loop: Loop): WsPullSocket =
   WsPullSocket(loop: loop, ws: @[], zcs: @[], ownsLoop: false)
@@ -879,7 +908,7 @@ proc pauseTimer*(s: WsPullSocket; id: TimerId) {.inline.} =
   s.loop.pauseTimer(id)
 proc resumeTimer*(s: WsPullSocket; id: TimerId) {.inline.} =
   s.loop.resumeTimer(id)
-proc deferCall*(s: WsPullSocket; cb: Callback) {.inline.} =
+proc deferCall*(s: WsPullSocket; cb: types.Callback) {.inline.} =
   s.loop.deferCall(cb)
 
 proc send*(s: WsPullSocket; data: string): bool {.discardable.} =
@@ -890,6 +919,7 @@ proc send*(s: WsPullSocket; data: string): bool {.discardable.} =
   false
 
 proc close*(s: WsPullSocket) =
+  failPendingWith[string](s.pendingRecv, "socket closed while awaiting message")
   for zc in s.zcs:
     zc.close()
   s.zcs.setLen(0)
@@ -946,6 +976,8 @@ proc `bind`*(s: WsPullSocket; address: string; port: int;
           s.zcs.delete(idx)
           if idx < s.ws.len: s.ws.delete(idx)
     zc.onMessage = proc(zc: ZmtpConnection; data: openArray[byte]) =
+      if s.pendingRecv.len > 0:
+        completePendingWith[string](s.pendingRecv, copyBytesToString(data))
       if s.onMessage != nil:
         s.onMessage(data)
     zc.onClose = proc(zc: ZmtpConnection) =
@@ -988,6 +1020,8 @@ proc connect*(s: WsPullSocket; address: string; port: int; path: string = "/";
             self.zcs.delete(idx)
             if idx < self.ws.len: self.ws.delete(idx)
       zc.onMessage = proc(zc: ZmtpConnection; data: openArray[byte]) {.closure.} =
+        if self.pendingRecv.len > 0:
+          completePendingWith[string](self.pendingRecv, copyBytesToString(data))
         if self.onMessage != nil:
           self.onMessage(data)
       zc.onClose = proc(zc: ZmtpConnection) {.closure.} =
@@ -1015,3 +1049,146 @@ proc connect*(s: WsPullSocket; address: string; port: int; path: string = "/";
     pingIntervalMs = opts.pingIntervalMs,
     idleTimeoutMs = opts.idleTimeoutMs,
     permessageDeflate = opts.permessageDeflate)
+
+# ── Async API ─────────────────────────────────────────────────────────────────
+
+proc recvAsync*(s: WsPairSocket; timeoutMs: int = -1): Future[string] =
+  ## Awaitable receive of the next WS PAIR message. Coexists with `onMessage`;
+  ## the payload is copied to an owned string before the future completes.
+  let fut = newFuture[string]()
+  s.pendingRecv.add(fut)
+  let tid = armTimeoutFor[string](s.loop, fut, timeoutMs)
+  cancelTimeoutFor[string](s.loop, tid, fut)
+  ensurePump[string](s.loop, fut)
+  fut
+
+proc sendAsync*(s: WsPairSocket; data: string): Future[bool] =
+  ## Async wrapper over the nonblocking `send` for composition in async code.
+  let fut = newFuture[bool]()
+  fut.complete(s.send(data))
+  fut
+
+proc runAsync*(s: WsPairSocket): Future[void] {.async.} =
+  ## Drives the socket loop cooperatively with asyncdispatch until `stop`.
+  await runLoopAsync(s.loop)
+
+proc sendAsync*(s: WsPubSocket; data: string): Future[bool] =
+  ## Async wrapper over the nonblocking `publish` for composition in async code.
+  let fut = newFuture[bool]()
+  fut.complete(s.publish(data))
+  fut
+
+proc publishAsync*(s: WsPubSocket; data: string): Future[bool] =
+  ## Naming-symmetry alias for `sendAsync`; publishes `data` to subscribers.
+  let fut = newFuture[bool]()
+  fut.complete(s.publish(data))
+  fut
+
+proc runAsync*(s: WsPubSocket): Future[void] {.async.} =
+  ## Drives the socket loop cooperatively with asyncdispatch until `stop`.
+  await runLoopAsync(s.loop)
+
+proc recvAsync*(s: WsSubSocket; timeoutMs: int = -1): Future[SubMessage] =
+  ## Awaitable receive of the next WS SUB message. Coexists with `onMessage`;
+  ## the payload is copied to an owned string before the future completes.
+  ## Topic equals data (WS pub/sub carries a single frame); use prefix
+  ## matching on `topic`/`data` for filtering.
+  let fut = newFuture[SubMessage]()
+  s.pendingRecv.add(fut)
+  let tid = armTimeoutFor[SubMessage](s.loop, fut, timeoutMs)
+  cancelTimeoutFor[SubMessage](s.loop, tid, fut)
+  ensurePump[SubMessage](s.loop, fut)
+  fut
+
+proc runAsync*(s: WsSubSocket): Future[void] {.async.} =
+  ## Drives the socket loop cooperatively with asyncdispatch until `stop`.
+  await runLoopAsync(s.loop)
+
+proc recvReplyAsync*(s: WsReqSocket; timeoutMs: int = -1): Future[string] =
+  ## Awaitable receive of the next WS REQ reply. Coexists with `onReply`;
+  ## the payload is copied to an owned string before the future completes.
+  if s.pendingReply != nil and not s.pendingReply.finished:
+    let f = newFuture[string]()
+    f.fail(newException(ValueError, "concurrent recvReplyAsync not supported"))
+    return f
+  let fut = newFuture[string]()
+  s.pendingReply = fut
+  let tid = armTimeoutFor[string](s.loop, fut, timeoutMs)
+  cancelTimeoutFor[string](s.loop, tid, fut)
+  ensurePump[string](s.loop, fut)
+  fut
+
+proc requestAsync*(s: WsReqSocket; data: string;
+    timeoutMs: int = -1): Future[string] =
+  ## Sends one request then awaits the next reply.
+  if not s.send(data):
+    let f = newFuture[string]()
+    f.fail(newException(IOError, "request not sent: no connection or reply pending"))
+    return f
+  s.recvReplyAsync(timeoutMs)
+
+proc sendAsync*(s: WsReqSocket; data: string): Future[bool] =
+  ## Async wrapper over the nonblocking `send` for composition in async code.
+  let fut = newFuture[bool]()
+  fut.complete(s.send(data))
+  fut
+
+proc runAsync*(s: WsReqSocket): Future[void] {.async.} =
+  ## Drives the socket loop cooperatively with asyncdispatch until `stop`.
+  await runLoopAsync(s.loop)
+
+proc recvRequestAsync*(s: WsRepSocket; timeoutMs: int = -1): Future[string] =
+  ## Awaitable receive of the next WS REP request. Coexists with `onRequest`;
+  ## the payload is copied to an owned string before the future completes.
+  let fut = newFuture[string]()
+  s.pendingRequest.add(fut)
+  let tid = armTimeoutFor[string](s.loop, fut, timeoutMs)
+  cancelTimeoutFor[string](s.loop, tid, fut)
+  ensurePump[string](s.loop, fut)
+  fut
+
+proc replyAsync*(s: WsRepSocket; data: string): Future[bool] =
+  ## Async wrapper over the nonblocking `send` reply for composition in async code.
+  let fut = newFuture[bool]()
+  fut.complete(s.send(data))
+  fut
+
+proc sendAsync*(s: WsRepSocket; data: string): Future[bool] =
+  ## Alias for `replyAsync`; sends the reply to the pending request.
+  let fut = newFuture[bool]()
+  fut.complete(s.send(data))
+  fut
+
+proc runAsync*(s: WsRepSocket): Future[void] {.async.} =
+  ## Drives the socket loop cooperatively with asyncdispatch until `stop`.
+  await runLoopAsync(s.loop)
+
+proc sendAsync*(s: WsPushSocket; data: string): Future[bool] =
+  ## Async wrapper over the nonblocking `send` for composition in async code.
+  let fut = newFuture[bool]()
+  fut.complete(s.send(data))
+  fut
+
+proc runAsync*(s: WsPushSocket): Future[void] {.async.} =
+  ## Drives the socket loop cooperatively with asyncdispatch until `stop`.
+  await runLoopAsync(s.loop)
+
+proc recvAsync*(s: WsPullSocket; timeoutMs: int = -1): Future[string] =
+  ## Awaitable receive of the next WS PULL message. Coexists with `onMessage`;
+  ## the payload is copied to an owned string before the future completes.
+  let fut = newFuture[string]()
+  s.pendingRecv.add(fut)
+  let tid = armTimeoutFor[string](s.loop, fut, timeoutMs)
+  cancelTimeoutFor[string](s.loop, tid, fut)
+  ensurePump[string](s.loop, fut)
+  fut
+
+proc sendAsync*(s: WsPullSocket; data: string): Future[bool] =
+  ## Async wrapper over `WsPullSocket.send` (most recent PUSH peer) for symmetry.
+  let fut = newFuture[bool]()
+  fut.complete(s.send(data))
+  fut
+
+proc runAsync*(s: WsPullSocket): Future[void] {.async.} =
+  ## Drives the socket loop cooperatively with asyncdispatch until `stop`.
+  await runLoopAsync(s.loop)

@@ -8,11 +8,12 @@
 
 import powpow/[loop, types, net/tcp]
 import ./zmtp
+import ./asyncutil
 import ./auth
 import ./curve
 import ./tls
 
-export loop, types, tcp, zmtp, auth, curve, tls
+export loop, types, tcp, zmtp, auth, curve, tls, asyncutil
 
 type
   ReqSocket* = ref object
@@ -24,6 +25,7 @@ type
     waiting:    bool
     onReply*:   proc(data: openArray[byte]) {.closure.}
     onClose*:   proc() {.closure.}
+    pendingReply: Future[string]
     authMech:   string
     authPubKey, authSecKey, authSrvKey: array[32, uint8]
     tls: TlsConfig
@@ -43,6 +45,7 @@ type
     hasRequest: bool
     onRequest*: proc(data: openArray[byte]) {.closure.}
     onClose*:   proc() {.closure.}
+    pendingRequest: seq[Future[string]]
     authMech:   string
     authPubKey, authSecKey, authSrvKey: array[32, uint8]
     tls: TlsConfig
@@ -143,7 +146,7 @@ proc pauseTimer*(s: ReqSocket; id: TimerId) {.inline.} =
   s.loop.pauseTimer(id)
 proc resumeTimer*(s: ReqSocket; id: TimerId) {.inline.} =
   s.loop.resumeTimer(id)
-proc deferCall*(s: ReqSocket; cb: Callback) {.inline.} =
+proc deferCall*(s: ReqSocket; cb: types.Callback) {.inline.} =
   s.loop.deferCall(cb)
 
 proc send*(req: ReqSocket; data: string): bool {.discardable.} =
@@ -159,6 +162,9 @@ proc send*(req: ReqSocket; data: string): bool {.discardable.} =
   false
 
 proc close*(req: ReqSocket) =
+  if req.pendingReply != nil and not req.pendingReply.finished:
+    req.pendingReply.fail(newException(WhizClosedError, "socket closed while awaiting reply"))
+  req.pendingReply = nil
   if req.conn != nil:
     req.conn.close()
     req.conn = nil
@@ -200,11 +206,17 @@ proc connect*(req: ReqSocket; address: string; port: int = 0;
 
     zc.onMessage = proc(zc: ZmtpConnection; data: openArray[byte]) =
       ps.waiting = false
+      if ps.pendingReply != nil and not ps.pendingReply.finished:
+        ps.pendingReply.complete(copyBytesToString(data))
+        ps.pendingReply = nil
       if ps.onReply != nil:
         ps.onReply(data)
 
     zc.onClose = proc(zc: ZmtpConnection) =
       ps.conn = nil
+      if ps.pendingReply != nil and not ps.pendingReply.finished:
+        ps.pendingReply.fail(newException(WhizClosedError, "connection closed while awaiting reply"))
+        ps.pendingReply = nil
       if ps.onClose != nil: ps.onClose()
 
   proc feedData(conn: Connection; data: openArray[byte]) =
@@ -250,7 +262,7 @@ proc pauseTimer*(s: RepSocket; id: TimerId) {.inline.} =
   s.loop.pauseTimer(id)
 proc resumeTimer*(s: RepSocket; id: TimerId) {.inline.} =
   s.loop.resumeTimer(id)
-proc deferCall*(s: RepSocket; cb: Callback) {.inline.} =
+proc deferCall*(s: RepSocket; cb: types.Callback) {.inline.} =
   s.loop.deferCall(cb)
 
 proc send*(rep: RepSocket; data: string): bool {.discardable.} =
@@ -265,6 +277,7 @@ proc send*(rep: RepSocket; data: string): bool {.discardable.} =
   false
 
 proc close*(rep: RepSocket) =
+  failPendingWith[string](rep.pendingRequest, "socket closed while awaiting request")
   if rep.conn != nil:
     rep.conn.close()
     if rep.onClose != nil: rep.onClose()
@@ -311,6 +324,8 @@ proc `bind`*(rep: RepSocket; address: string; port: int = 0;
     zc.onMessage = proc(zc: ZmtpConnection; data: openArray[byte]) =
       if not ps.hasRequest:
         ps.hasRequest = true
+        if ps.pendingRequest.len > 0:
+          completePendingWith[string](ps.pendingRequest, copyBytesToString(data))
         if ps.onRequest != nil:
           ps.onRequest(data)
 
@@ -335,3 +350,46 @@ proc `bind`*(rep: RepSocket; address: string; port: int = 0;
       ps.server.listenUnix(address)
     else:
       raise newException(NetError, "Unix sockets not supported on Windows")
+
+# ── Async API ─────────────────────────────────────────────────────────────────
+
+proc recvRequestAsync*(rep: RepSocket; timeoutMs: int = -1): Future[string] =
+  let fut = newFuture[string]()
+  rep.pendingRequest.add(fut)
+  let tid = armTimeoutFor[string](rep.loop, fut, timeoutMs)
+  cancelTimeoutFor[string](rep.loop, tid, fut)
+  ensurePump[string](rep.loop, fut)
+  fut
+
+proc replyAsync*(rep: RepSocket; data: string): Future[bool] =
+  let fut = newFuture[bool]()
+  fut.complete(rep.send(data))
+  fut
+
+proc recvReplyAsync*(req: ReqSocket; timeoutMs: int = -1): Future[string] =
+  if req.pendingReply != nil and not req.pendingReply.finished:
+    let f = newFuture[string]()
+    f.fail(newException(ValueError, "concurrent recvReplyAsync not supported"))
+    return f
+  let fut = newFuture[string]()
+  req.pendingReply = fut
+  let tid = armTimeoutFor[string](req.loop, fut, timeoutMs)
+  cancelTimeoutFor[string](req.loop, tid, fut)
+  ensurePump[string](req.loop, fut)
+  fut
+
+proc requestAsync*(req: ReqSocket; data: string;
+    timeoutMs: int = -1): Future[string] =
+  if not req.send(data):
+    let f = newFuture[string]()
+    f.fail(newException(IOError, "request not sent: no connection or reply pending"))
+    return f
+  req.recvReplyAsync(timeoutMs)
+
+proc sendAsync*(req: ReqSocket; data: string): Future[bool] =
+  let fut = newFuture[bool]()
+  fut.complete(req.send(data))
+  fut
+
+proc runAsync*(s: ReqSocket | RepSocket): Future[void] {.async.} =
+  await runLoopAsync(s.loop)

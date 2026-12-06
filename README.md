@@ -65,6 +65,31 @@ Build with clue (`clue build examples/pair.nim -o:/tmp/ex-pair`) or plain Nim
 | `examples/dtls.nim` | PAIR over DTLS 1.2 (POSIX, needs `openssl` CLI) |
 | `examples/ws_pair.nim` | PAIR over WebSocket + deflate/ping options |
 | `examples/filetx.nim` | File transfer over a PAIR connection |
+| `examples/asyncpair.nim` | PAIR with asyncdispatch awaitables |
+
+Async (`std/asyncdispatch`, same loop, no new runtime): every socket has
+`recvAsync` / `requestAsync` plus `sendAsync` for composition and `runAsync`
+to pump the loop cooperatively (`poll(0)` + `sleepAsync(1)`, powpow
+`httpclient` precedent). Callbacks keep working alongside futures; payloads
+are copied to owned strings before completion. Timeouts raise
+`WhizTimeoutError`, close or loop stop raises `WhizClosedError`.
+
+```nim
+import whiz/pair
+import std/asyncdispatch
+proc main() {.async.} =
+  let srv = newPairSocket()
+  srv.`bind`("127.0.0.1", 5571)
+  let cli = newPairSocket(srv.getLoop())
+  asyncCheck srv.runAsync()
+  cli.connect("127.0.0.1", 5571)
+  await sleepAsync(150)
+  let pending = srv.recvAsync(2000)
+  doAssert cli.send("hello async")
+  echo await pending
+  srv.stop()
+waitFor main()
+```
 
 PAIR (server owns the loop, client borrows it, timers run off the socket):
 
