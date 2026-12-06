@@ -147,6 +147,29 @@ cli.setCurveVouch(vouchPub, vouchSec)
 > [!NOTE]
 > Benchmark results are not consistent and may show different results across runs and environments.
 
+### Async vs sync (same machine, loopback TCP, `bench/bench_async.nim`)
+
+Same scenarios as the sync suite but driven through the async API:
+`runAsync` pumps in the background while the bench awaits each message.
+Floods burst sends synchronously and await each receive, except
+`async_pair_throughput_batch`, which awaits a single completion for the
+whole burst. Smaller N than the sync suite (1000 lockstep, 2000 floods,
+10000 batch); throughput/s normalizes across N.
+
+| benchmark | n | size | total(μs) | throughput/s | min(μs) | p50(μs) | p75(μs) | p90(μs) | p99(μs) | avg(μs) | σ(μs) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| async_pair_latency | 1000 | 1 | 2095729 | 477 | 1127.7 | 2094.3 | 2104.0 | 2119.4 | 2186.1 | 2095.6 | 39.6 |
+| async_pair_throughput | 2000 | 512 | 8930 | 223960 | 0.0 | 0.1 | 0.1 | 0.1 | 0.1 | 1.4 | 61.5 |
+| async_pair_throughput_batch | 10000 | 512 | 21432 | 466581 | 0.0 | 0.0 | 0.1 | 1.2 | 3.5 | 0.9 | 40.3 |
+| async_reqrep | 1000 | 128 | 2107359 | 474 | 1118.5 | 2099.6 | 2114.3 | 2142.6 | 2254.2 | 2107.2 | 52.7 |
+| async_pushpull_1worker | 2000 | 128 | 5955 | 335850 | 0.0 | 0.1 | 0.1 | 0.1 | 0.1 | 1.5 | 62.5 |
+| async_pubsub_1sub | 2000 | 512 | 8503 | 235196 | 0.0 | 0.1 | 0.1 | 0.1 | 0.1 | 1.4 | 62.1 |
+
+**Takeaways:**
+- **Lockstep pays the pump quantization**: `runAsync` uses `poll(0)` + `sleepAsync(1)`, so each await waits up to ~1ms for the next pump turn. A round trip has two awaits (one per side), hence ~2.1ms vs ~27us sync (~477/s vs ~36k/s). The sync `run()` loop blocks in `poll` and wakes immediately on socket readiness.
+- **Floods scale with await granularity**: per-message awaits deliver ~220-340k/s across patterns (vs ~0.9-4.8M/s sync); awaiting one completion for a 10k burst reaches 467k/s (vs 952k/s sync for the same shape). Batch where you can: count in `onMessage` and await a single Future.
+- Rendezvous caution (found while writing these benches): async recv is not buffered. A message that arrives with no waiter pending goes only to `onMessage` and is lost to awaiters. Pre-register waiters before bursting, or keep a continuous recv loop pending.
+
 ### vs ØMQ (C libzmq 5.2.5 via pkg/zmq)
 
 Same scenarios, same payloads, same machine, back-to-back (`bench/bench_vs_zmq.nim`,

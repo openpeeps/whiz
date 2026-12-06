@@ -22,3 +22,6 @@ task benchMem, "Run memory benchmarks":
 
 task benchVsZmq, "Run whiz vs ØMQ benchmarks (needs libzmq at runtime)":
   exec "nim c -d:release -r bench/bench_vs_zmq.nim"
+
+task benchAsync, "Run async benchmarks":
+  exec "nim c -d:release -r bench/bench_async.nim"
